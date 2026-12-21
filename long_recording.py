@@ -60,7 +60,11 @@ class H264Recorder:
 
     def _drain_errors(self, process):
         for line in iter(process.stderr.readline, b''):
-            self.stderr_tail.append(line.decode('utf-8', 'replace').strip())
+            message = line.decode('utf-8', 'replace').strip()
+            if self.gstreamer and message == 'VISIONEDGE_RECORDER_READY':
+                self.ready.set()
+            else:
+                self.stderr_tail.append(message)
         process.stderr.close()
 
     def _watchdog(self, process):
@@ -82,6 +86,7 @@ class H264Recorder:
         if getattr(self, 'watchdog', None):
             self.watchdog.join(timeout=1)
         use_gst = sys.platform.startswith('linux') and bool(shutil.which('gst-inspect-1.0'))
+        self.gstreamer = use_gst
         executable = shutil.which('ffmpeg') if not use_gst else None
         self.encoder = 'GStreamer/v4l2h264enc' if use_gst else 'libx264'
         if not use_gst and not executable:
@@ -126,6 +131,7 @@ class H264Recorder:
                        '--width', str(self.size[0]), '--height', str(self.size[1]),
                        '--fps', str(self.fps), '--bitrate', str(bitrate), '--segment', str(segment),
                        '--pattern', str(pattern), '--manifest', str(self.manifest)]
+        self.ready.clear()
         try:
             self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                             stderr=subprocess.PIPE, bufsize=0,
@@ -135,7 +141,6 @@ class H264Recorder:
         self.error_thread = threading.Thread(target=self._drain_errors, args=(self.process,), daemon=True)
         self.error_thread.start()
         self.stop_event.clear()
-        self.ready.clear()
         self.started_at = time.time()
         self.start_mono = time.monotonic()
         self.last_progress = self.start_mono
@@ -180,7 +185,18 @@ class H264Recorder:
                         segment_time = datetime.datetime.fromtimestamp(self.started_at + float(row[1]))
                         stamp = segment_time.strftime('%Y-%m-%d_%H%M%S_%f')[:-3]
                         destination = source.with_name(source.name.removesuffix('.mp4.part') + '_' + stamp + '.mp4')
-                        source.rename(destination)
+                        try:
+                            source.rename(destination)
+                        except PermissionError as exc:
+                            # FFmpeg can still own a just-listed segment on Windows.
+                            # Leave it unpublished until the next scan or final close.
+                            if getattr(exc,'winerror',None)==32 and self.process.poll() is None:
+                                continue
+                            raise
+                        from capture_archive import published
+                        published(destination)
+                        from capture_archive import published
+                        published(destination)
                         self.completed.add(source.name)
                         self.completed_bytes += destination.stat().st_size
         paths = sorted(self.folder.glob(self.prefix + '_*.mp4*'))

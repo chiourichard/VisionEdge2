@@ -41,6 +41,19 @@ def main():
   assert c.post(f'/api/products/{p2}/sop-definition',json=dict(config={'enabled':False},steps=[])).status_code==200
   assert c.delete(f'{url}/{rid}',json={'version':new['version']}).status_code==200
   assert c.get(url).json['items']==[]
+  # Empty flow is persisted without deleting the label library/product.
+  res=c.post(f'/api/products/{p2}/sop-definition',json=dict(config={'enabled':False},packaging={'enabled':False},steps=[]))
+  assert res.status_code==200,res.json
+  empty=c.get(f'/api/products/{p2}/sop-definition').json
+  assert not empty['steps'] and not empty['config']['enabled']
+  edge.cfg.product_id=p2;active[0]=True
+  assert c.delete(f'/api/products/{p2}').status_code==409
+  active[0]=False
+  edge.update_config=lambda data:(setattr(edge.cfg,'product_id',data['product_id']) or {'success':True})
+  assert c.delete(f'/api/products/{p2}').status_code==200
+  assert edge.cfg.product_id==0
+  assert c.delete(f'/api/products/{p2}').status_code==404
+  assert any(x['id']==p for x in c.get('/api/products').json)
   cfg=EdgeConfig();cfg.update(dict(camera_controls_mode='manual',camera_control_values={'contrast':7}));path=Path(td)/'edge.ini';cfg.save(path)
   assert EdgeConfig.load(path).camera_control_values=='{"contrast": 7}'
  class Source:
@@ -50,7 +63,8 @@ def main():
   def get_property(self,name):return -9 if self.bad else self.values[name]
  source=Source();report=qti.apply(source,'safe',{'contrast':7});assert source.values=={'white-balance-mode':0} and report['verified']
  source=Source();qti.apply(source,'off',{});assert not source.values
- qti.apply(source,'manual',{'contrast':7});assert source.values['contrast']==7
+ report=qti.apply(source,'manual',{'contrast':7});assert source.values['contrast']==7
+ assert report['properties']['contrast']['current']==7
  for mode,values in [('manual',{'sharpness':2}),('manual',{'contrast':30}),('manual',{'focus':1}),('manual',{'contrast':2.5})]:
   try:qti.apply(source,mode,values)
   except (ValueError,RuntimeError):pass

@@ -54,20 +54,68 @@ select.mini-select{background:#06121c;border:1px solid var(--line);color:var(--t
 #createProductBtn{white-space:nowrap;flex-shrink:0}.head-actions .optional-nav{display:inline-flex!important} .head-actions{gap:5px} @media(max-width:600px){header .sub{display:none}header .brand{font-size:14px}.head-actions .btn{padding:8px;font-size:11px}}
 </style>
 <link rel="stylesheet" href="/static/apple.css?v=2.4.7">
-<link rel="stylesheet" href="/static/primary_nav.css?v=2.4.7"></head>
+<link rel="stylesheet" href="/static/primary_nav.css?v=2.4.7"><style>
+.workflow-options{min-width:0;padding:12px;margin:8px 0;border:1px solid currentColor;border-radius:8px}
+.workflow-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px;align-items:center}
+.workflow-fields[hidden]{display:none}
+.workflow-fields input:not([type=checkbox]),.workflow-fields select{width:100%;min-width:0}
+.workflow-options p{margin:8px 0 0}
+</style></head>
 <body>
 <script>if(location.pathname.endsWith("/template-studio"))document.body.classList.add("library-mode");</script>
 <div class="page">
 <header>
   <div class="brand"><span class="flow-only">VisionEdge · 規則／流程</span><span class="library-only">VisionEdge · 取像與樣板</span></div><div class="sub">取像與樣板 → 規則／流程 → 試跑與套用</div>
   <div class="head-actions"><span class="dirty" id="dirtyState"></span><label class="languagePicker" title="Language / 語言"><span aria-hidden="true">🌐</span><select data-i18n-language aria-label="Language" onchange="VisionEdgeI18n.setLanguage(this.value)"><option value="zh-Hant">繁體中文</option><option value="zh-Hans">简体中文</option><option value="en">English</option><option value="es">Español</option></select></label><button class="btn" onclick="reloadAll(true)">重新載入</button><button class="btn primary flow-only" id="saveBtn" onclick="saveAll()">儲存流程並套用</button></div>
-<button class="btn" onclick="libraryNavigate('/camera-settings')">相機設定</button></header><nav class="primary-navigation" aria-label="主要導覽"><button type="button" class="primary-tab" onclick="libraryNavigate('/edge')">即時檢測</button><button type="button" class="primary-tab" onclick="libraryNavigate('/template-studio')">取像與樣板</button><button type="button" class="primary-tab" aria-current="page">規則／流程</button></nav>
+<button class="btn" onclick="libraryNavigate('/camera-settings')">相機設定</button></header><nav class="primary-navigation" aria-label="主要導覽"><button type="button" class="primary-tab" onclick="libraryNavigate('/edge')">即時檢測</button><button type="button" class="primary-tab flow-only" onclick="libraryNavigate('/template-studio')">取像與樣板</button><button type="button" class="primary-tab library-only" aria-current="page">取像與樣板</button><button type="button" class="primary-tab flow-only" aria-current="page">規則／流程</button><button type="button" class="primary-tab library-only" onclick="libraryNavigate('/flow-studio')">規則／流程</button></nav>
 <main>
   <aside>
     <section class="card"><div class="card-head">產品</div><div class="card-body">
       <div class="field"><label>檢測產品</label><select id="productSelect" onchange="loadDefinition()"><option value="">選擇產品</option></select></div>
-      <div class="field flow-only"><label>站別名稱</label><input class="input" id="stationName" placeholder="例如：手機功能測試站" oninput="markDirty()"></div>
+      <div class="field flow-only"><label>流程名稱</label><input class="input" id="stationName" placeholder="自行命名此檢測流程" oninput="markDirty()"></div>
       <div class="switch-row flow-only"><span>依步驟順序檢測</span><span class="switch" id="swEnabled" onclick="toggleSwitch(this)"></span></div>
+
+    </div></section>
+    <section class="card flow-only" id="cycle-setup" style="margin-top:16px"><div class="card-head">檢測觸發</div><div class="card-body">
+      <div class="field">
+        <label for="wfStartMode">循環開始方式</label>
+        <select id="wfStartMode" aria-describedby="cycleModeHint" onchange="packChange()">
+          <option value="off">停用自動循環</option>
+          <option value="vision">視覺自動</option>
+          <option value="zlan">ZLAN 訊號＋影像就位</option>
+        </select>
+        <p class="hint" id="cycleModeHint"></p>
+      </div>
+      <div id="wfIoFields" hidden>
+        <div class="field"><label for="wfResultAt">ZLAN 結果回傳時點</label><select id="wfResultAt" onchange="markDirty()"><option value="removed">移除工件後結案</option><option value="final_verified">最終核對通過時先送 PASS</option></select></div>
+        <p class="hint" id="wfEarlyPassHint" hidden>已送出的 PASS 無法撤回。未通過即移除工件時，會在結案回傳 FAIL。</p>
+        <a href="/edge#ioStatusCard" target="_blank" rel="noopener">設定外部設備與測試 DI（另開分頁）</a>
+      </div>
+      <div id="packFields" hidden>
+        <p class="hint">適用於物品確認、教學操作、準備流程等可由影像辨識的重複操作。必須能辨識清空、起始狀態與定位特徵；不是任何畫面變化都會開始下一輪。先在「取像與樣板」保存循環樣板，再於下方選擇；循環樣板不需要加入檢測步驟。</p>
+        <div class="field"><label for="packMode">工作方式</label><select id="packMode" onchange="packChange()"><option value="box">承載物會移入及移出檢測區</option><option value="fixture">固定檢測位置，只移入及移出物品</option></select></div>
+        <div class="field"><label for="packVacant">① 檢測區清空</label><select id="packVacant" onchange="markDirty()"></select><p class="hint">框選物品放置區，必須能區分清空與有物品的狀態。</p></div>
+        <div class="field" id="packReadyField"><label for="packReady">② 起始承載區已就位</label><select id="packReady" onchange="markDirty()"></select><p class="hint">框選開始前的空承載區；加入待檢物品後不應符合此樣板。</p></div>
+        <div class="field"><label for="packPresence">③ 定位特徵</label><select id="packPresence" onchange="markDirty()"></select><p class="hint">選擇承載物或檢測位置上的固定特徵，操作過程中仍應可見。遮住時暫停判定。</p></div>
+          <fieldset class="workflow-options"><legend>流程存證錄影</legend>
+          <label><input id="wfRecEnabled" type="checkbox" onchange="markDirty()"> 開始時暫錄</label><div id="wfRecordingFields" class="workflow-fields">
+          <label for="wfRecMode">停止條件</label><select id="wfRecMode" onchange="markDirty()"><option value="end">流程 End</option><option value="seconds">固定秒數</option><option value="next_start">下一個 Start</option></select>
+          <label for="wfSeconds">固定秒數</label><input id="wfSeconds" type="number" min="1" max="3600" onchange="markDirty()">
+          <label><input id="wfPass" type="checkbox" onchange="markDirty()"> 保留 PASS</label>
+          <label><input id="wfFail" type="checkbox" onchange="markDirty()"> 保留 FAIL</label></div>
+          <p>流程結束得到判定後，勾選的錄影會移到已完成錄影，供資料歸檔上傳。</p></fieldset>
+
+          <div class="field"><label for="packNgScope">NG 群組作用範圍</label><select class="input" id="packNgScope" onchange="markDirty()"><option value="global">所有 Step（原有行為）</option><option value="active_step">目前 Step／最終核對 Step</option></select></div>
+        <details class="advanced"><summary>穩定時間與位置容許值</summary>
+          <div class="field"><label for="packStable">條件穩定秒數</label><input class="input" id="packStable" type="number" min="0.3" max="10" step="0.1" value="0.8" onchange="markDirty()"></div>
+          <div class="field"><label for="packFinal">最終確認秒數</label><input class="input" id="packFinal" type="number" min="0.3" max="10" step="0.1" value="1" onchange="markDirty()"></div>
+          <div class="field"><label for="packMargin">位置容許偏移（像素）</label><input class="input" id="packMargin" type="number" min="1" max="100" value="8" onchange="markDirty()"></div>
+        </details>
+        <p class="hint">啟用後，所有樣板都限制在原位置附近；強制依序與警報鎖定，完成後必須清空才開始下一輪，不使用延遲重置。檢測更新率至少每秒 2 次。</p>
+      </div>
+    </div></section>
+
+    <section class="card flow-only" style="margin-top:16px"><div class="card-body">
       <details class="advanced flow-only"><summary>進階流程設定</summary><div class="switch-row"><span>嚴格依序 / 跳步警報</span><span class="switch on" id="swStrict" onclick="toggleSwitch(this)"></span></div>
       <div class="switch-row"><span>步驟逾時警報</span><span class="switch on" id="swTimeout" onclick="toggleSwitch(this)"></span></div>
       <div class="switch-row"><span>警報鎖定至人工確認</span><span class="switch on" id="swLatch" onclick="toggleSwitch(this)"></span></div>
@@ -78,23 +126,6 @@ select.mini-select{background:#06121c;border:1px solid var(--line);color:var(--t
       <div class="grid2"><div class="field"><label>綠燈 DO</label><select id="chGreen" onchange="markDirty()"><option>1</option><option>2</option><option>3</option><option>4</option></select></div><div class="field"><label>黃燈 DO</label><select id="chYellow" onchange="markDirty()"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></div><div class="field"><label>紅燈 DO</label><select id="chRed" onchange="markDirty()"><option>1</option><option>2</option><option selected>3</option><option>4</option></select></div></div>
       <div class="hint">硬體輸出尚未啟用，保留原有設定供相容用途。</div></details>
     </div></section>
-    <section class="card flow-only" style="margin-top:16px"><div class="card-head">自動包裝循環</div><div class="card-body">
-      <label class="pack-toggle"><input id="packEnabled" type="checkbox" onchange="packChange()"> <span>用影像自動開始與換箱</span></label>
-      <div id="packFields" hidden>
-        <p class="hint">先在「取像與樣板」保存循環樣板，再於下方選擇。循環樣板不需要加入檢測步驟。</p>
-        <div class="field"><label for="packMode">工作方式</label><select id="packMode" onchange="packChange()"><option value="box">箱子或托盤會取走</option><option value="fixture">固定治具，只取走物品</option></select></div>
-        <div class="field"><label for="packVacant">① 工作區清空</label><select id="packVacant" onchange="markDirty()"></select><p class="hint">框住整個放箱區或治具內部，必須能區分清空與有物品。</p></div>
-        <div class="field" id="packReadyField"><label for="packReady">② 空箱已就位</label><select id="packReady" onchange="markDirty()"></select><p class="hint">框住空箱內部；已裝入物品時不應符合。</p></div>
-        <div class="field"><label for="packPresence">③ 定位特徵</label><select id="packPresence" onchange="markDirty()"></select><p class="hint">選擇箱緣或治具上的固定特徵，放料後仍應可見。遮住時暫停判定。</p></div>
-        <details class="advanced"><summary>穩定時間與位置容許值</summary>
-          <div class="field"><label for="packStable">條件穩定秒數</label><input class="input" id="packStable" type="number" min="0.3" max="10" step="0.1" value="0.8" onchange="markDirty()"></div>
-          <div class="field"><label for="packFinal">齊套確認秒數</label><input class="input" id="packFinal" type="number" min="0.3" max="10" step="0.1" value="1" onchange="markDirty()"></div>
-          <div class="field"><label for="packMargin">位置容許偏移（像素）</label><input class="input" id="packMargin" type="number" min="1" max="100" value="8" onchange="markDirty()"></div>
-        </details>
-        <p class="hint">啟用後，所有樣板都限制在原位置附近；強制依序與警報鎖定，完成後必須清空才換箱，不使用延遲重置。檢測更新率至少每秒 2 次。</p>
-      </div>
-    </div></section>
-
     <section class="card library-only" style="margin-top:16px"><div class="card-head">相機取像</div><div class="card-body">
       <button class="btn" onclick="cameraStart()">啟動／查看即時預覽</button><button class="btn mini" onclick="cameraRefresh()">讀取相機狀態</button>
       <p id="qtiState" role="status">等待設備確認</p>
@@ -111,14 +142,14 @@ select.mini-select{background:#06121c;border:1px solid var(--line);color:var(--t
   </aside>
   <div style="display:flex;flex-direction:column;gap:15px;min-width:0;">
     <section class="card capture-section">
-      <div class="card-head"><span>擷取樣板畫面</span> <span class="status" id="vlStatus">請先於左側選擇產品</span></div>
+      <div class="card-head"><span>擷取樣板畫面</span> <span class="status" id="vlStatus">請先選擇產品</span></div>
       <div class="card-body">
         <div class="notice">先擷取畫面並建立 Label。每個 Label 可獨立設定名稱、門檻與位置容許值；需要時再交給規則或 Flow Studio 使用。</div>
         <div class="vl-toolbar"><button class="btn primary" id="captureEdgeBtn" onclick="captureEdgeFrame()">從相機擷取</button>
-          <input type="file" id="mediaInput" accept="video/*,image/*" onchange="onMediaPicked(event)" style="max-width:200px">
-          <button class="btn mini" id="vidPlayBtn" onclick="toggleLabelPlay()">▶</button>
+          <input type="file" aria-label="選擇圖片或影片" id="mediaInput" accept="video/*,image/*" onchange="onMediaPicked(event)" style="max-width:200px">
+          <button class="btn mini" id="vidPlayBtn" aria-label="播放或暫停影片" onclick="toggleLabelPlay()">▶</button>
           <button class="btn mini" onclick="captureFrame()">📷 擷取畫面</button>
-          <button class="btn mini" onclick="pinCurrentFrame()">📌 釘選到工作區</button>
+          <button class="btn mini" onclick="pinCurrentFrame()">📌 釘選到檢測區</button>
           <button class="btn mini" id="backToLiveBtn" onclick="backToLiveVideo()" style="display:none">🎬 返回影片</button>
           <span id="cursorPos" style="margin-left:auto"></span>
         </div>
@@ -127,7 +158,7 @@ select.mini-select{background:#06121c;border:1px solid var(--line);color:var(--t
           <span id="videoTimecode">00:00 / 00:00</span>
         </div>
         <div id="captureStrip" style="display:none;gap:8px;align-items:center;padding:6px 0;overflow-x:auto;">
-          <span style="font-size:11px;color:var(--muted);white-space:nowrap;">工作區畫面：</span>
+          <span style="font-size:11px;color:var(--muted);white-space:nowrap;">檢測區畫面：</span>
           <div id="captureStripItems" style="display:flex;gap:6px;"></div>
         </div>
         <div class="vl-toolbar label-zoom-tools" aria-label="標記縮放">
@@ -164,14 +195,15 @@ select.mini-select{background:#06121c;border:1px solid var(--line);color:var(--t
     </section>
 
     <section class="card library-only"><div class="card-head"><span>樣板庫</span> <span class="status" id="libraryCount">0</span></div><div class="card-body">
-      <p class="hint">0 像素代表全圖搜尋；大於 0 才限制在原位置附近。包裝模式使用包裝設定的統一容許值。</p><p class="hint">樣板類型是選用提示；已引用規則的 OK／NG 角色須在規則內修改。</p>
+      <p class="hint">0 像素代表全圖搜尋；大於 0 才限制在原位置附近。自動循環模式使用循環設定的統一容許值。</p><p class="hint">樣板類型是選用提示；已引用規則的 OK／NG 角色須在規則內修改。</p>
       <div class="library-scroll"><table class="library-table"><thead><tr><th>縮圖</th><th>Label 名稱</th><th>比對門檻</th><th>位置容許偏移</th><th>樣板類型</th><th>引用規則</th><th>操作</th></tr></thead><tbody id="libraryBody"></tbody></table></div>
       <p id="libraryStatus" role="status">選擇產品後管理樣板。</p>
-      <div class="vl-toolbar"><button class="btn" onclick="libraryTest()">試跑已儲存的 Label</button><button class="btn primary" onclick="libraryApply()">套用檢查</button><button class="btn" onclick="libraryNavigate('/flow-studio')">規則／Flow Studio</button></div>
+      <div class="vl-toolbar"><button class="btn" onclick="libraryTest()">試跑已儲存的 Label</button><button class="btn primary" onclick="libraryApply()">套用樣板至檢測</button><button class="btn" onclick="libraryNavigate('/flow-studio')">前往規則／流程</button></div>
       <div id="labelTestResults" aria-live="polite"></div>
     </div></section>
+    <section id="routingPanel" class="card flow-only"></section>
     <section class="card flow-only"><div class="card-head"><span>檢測規則／流程步驟</span> <span class="status" id="status">—</span></div><div class="card-body">
-    <div class="rule-overview">
+    <details class="rule-overview advanced" open><summary>單張判定的合格條件</summary>
       <div class="field"><label for="finalLogic">整張畫面怎樣才算合格？</label>
         <select id="finalLogic" onchange="markDirty();updateRuleExplanation()">
           <option value="ALL">全部檢查組都通過（一般檢查）</option>
@@ -181,9 +213,9 @@ select.mini-select{background:#06121c;border:1px solid var(--line);color:var(--t
       <p id="finalLogicExample" class="hint" role="status"></p>
       <p class="hint">任何啟用組的 NG 樣板命中，都會判為不合格。</p>
       <p class="hint">這裡設定單張畫面的合格條件。啟用依序檢測時，SOP 仍須完成所有必要步驟。</p>
-    </div>
+    </details>
     <div class="notice">一般檢查只設定檢查組；啟用「依步驟順序檢測」後，各組才依序執行。</div><p class="hint">本產品 Label 修改會更新本產品規則；其他產品匯入的樣板保留副本，按 ↻ 才更新。</p>
-    <div class="flow-toolbar"><button class="btn" onclick="addStep()">＋ 新增檢查組</button><button class="btn" onclick="validateAndReport()">檢查流程</button><button class="btn danger" onclick="clearFlow()">清空流程</button><span class="flow-help">也可在拖拉把手上按 Alt＋↑／↓排序</span></div>
+    <div class="flow-toolbar"><button class="btn" onclick="addStep()">＋ 新增檢查組</button><button class="btn" onclick="validateAndReport()">檢查流程</button><details class="advanced"><summary>流程管理</summary><button class="btn danger" onclick="clearFlow()">清空流程</button></details><span class="flow-help">也可在拖拉把手上按 Alt＋↑／↓排序</span></div>
     <div id="steps" class="steps-wrap"><div class="empty">請先選擇產品</div></div>
   </div></section>
   </div>
@@ -200,7 +232,7 @@ select.mini-select{background:#06121c;border:1px solid var(--line);color:var(--t
 </div></div>
 <div class="toast" id="toast"></div>
 
-<script src="/static/visionedge_i18n.js?v=2.4.7"></script>
+<script src="/static/visionedge_i18n.js?v=20261030-neutral"></script>
 <script>
 function updateRuleExplanation(){
  const mode=document.getElementById('finalLogic').value;
@@ -216,14 +248,14 @@ function basePath(){let p=location.pathname.replace(/\/(?:sop-config|flow-studio
 function appBase(){return(ST.appUrl||basePath()).replace(/\/$/,'')}
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function toast(msg,error=false){const e=document.getElementById('toast');e.textContent=msg;e.className=`toast show${error?' error':''}`;clearTimeout(e._t);e._t=setTimeout(()=>e.className='toast',3800)}
-function markDirty(v=true){ST.dirty=!!v;document.getElementById('dirtyState').textContent=ST.dirty?'● 尚未儲存':''}
+function markDirty(v=true){if(window.routeRefresh)routeRefresh();ST.dirty=!!v;document.getElementById('dirtyState').textContent=ST.dirty?'● 尚未儲存':''}
 function navigate(url){libraryNavigate(url)}
 window.addEventListener('beforeunload',e=>{if(!ST.dirty||libraryLeaving)return;e.preventDefault();e.returnValue=''})
 function toggleSwitch(el){if(el.classList.contains('disabled'))return;el.classList.toggle('on');el.setAttribute('aria-checked',el.classList.contains('on'));markDirty()}
 function on(id){return document.getElementById(id).classList.contains('on')}
 function setOn(id,v){const el=document.getElementById(id);el.classList.toggle('on',!!v);el.setAttribute('aria-checked',!!v)}
 function cleanRole(v){return String(v||'OK').toUpperCase()==='NG'?'NG':'OK'}
-function reindexSteps(){ST.steps.forEach((x,n)=>{x.step_no=n+1;x.sort_order=n})}
+function reindexSteps(){if(window.routeRemap)routeRemap();ST.steps.forEach((x,n)=>{x.step_no=n+1;x.sort_order=n})}
 function normalizeStep(s,i){return{...s,step_no:Number(s.step_no||i+1),sort_order:Number(s.sort_order??i),name:s.name||`步驟 ${i+1}`,logic_mode:s.logic_mode==='ALL'?'ALL':'ANY',enabled:s.enabled!==false,required:s.required!==false,min_consecutive_hits:Math.max(1,Number(s.min_consecutive_hits||2)),hold_ms:Math.max(0,Number(s.hold_ms??400)),timeout_sec:Math.max(0,Number(s.timeout_sec||0)),allow_out_of_order:!!s.allow_out_of_order,latch_when_done:s.latch_when_done!==false,alarm_if_missing:s.alarm_if_missing!==false,ui_color:s.ui_color||'',final_visible:s.final_visible!==false,samples:(s.samples||[]).map(x=>({source_region_id:x.source_region_id||null,existing_sample_id:x.id||x.existing_sample_id||null,sample_name:x.sample_name||x.source_region_label||'',sample_role:cleanRole(x.sample_role),source_product_id:x.source_product_id,threshold:x.threshold,search_margin:x.search_margin}))}}
 
 async function init(){
@@ -249,15 +281,15 @@ async function captureEdgeFrame(){
     toast('相機畫面已固定，可以框選樣板');
   }catch(e){toast(e.message,true)}finally{btn.disabled=false}
 }
-async function reloadAll(confirmDirty=false){if(confirmDirty&&(ST.dirty||libraryPending())&&!confirm('放棄尚未儲存的修改並重新載入？'))return;document.getElementById('status').textContent='載入中…';try{const[pr,tr]=await Promise.all([fetch(`${appBase()}/api/products?ts=${Date.now()}`,{cache:'no-store'}),fetch(`${appBase()}/api/templates?ts=${Date.now()}`,{cache:'no-store'})]);if(!pr.ok||!tr.ok)throw new Error('產品或樣板 API 無法讀取');ST.products=await pr.json();ST.templates=await tr.json();const ps=document.getElementById('productSelect');const keep=String(ST.productId||ps.value||'');ps.innerHTML='<option value="">選擇產品</option>'+ST.products.map(p=>`<option data-i18n-skip value="${p.id}">${esc(p.serial)}${p.name?' / '+esc(p.name):''}</option>`).join('');if(keep){ps.value=keep;ST.productId=Number(keep)}const groups=[...new Map(ST.templates.map(t=>[t.product_id,{id:t.product_id,name:`${t.product_serial}${t.product_name?' / '+t.product_name:''}`}])).values()];document.getElementById('tplProductFilter').innerHTML='<option value="">全部來源產品</option>'+groups.map(g=>`<option data-i18n-skip value="${g.id}">${esc(g.name)}</option>`).join('');if(ST.productId)await loadDefinition();else{ST.steps=[];renderSteps();document.getElementById('status').textContent=`${ST.templates.length} 個樣板可用`;markDirty(false)}}catch(e){document.getElementById('status').textContent='載入失敗';toast(e.message,true)}}
-async function loadDefinition(){if((ST.dirty||libraryPending())&&ST.productId&&Number(document.getElementById('productSelect').value)!==ST.productId&&!confirm('切換產品會放棄目前未儲存的修改，確定？')){document.getElementById('productSelect').value=String(ST.productId);return}ST.productId=Number(document.getElementById('productSelect').value||0);vlSetProduct(ST.productId);if(!ST.productId){ST.steps=[];renderSteps();markDirty(false);await libraryRefresh();return}document.getElementById('status').textContent='讀取設定…';try{const r=await fetch(`${appBase()}/api/products/${ST.productId}/sop-definition`);const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);ST.config=d.config||{};document.getElementById('finalLogic').value=d.final_logic_mode==='ANY'?'ANY':'ALL';updateRuleExplanation();ST.steps=(d.steps||[]).map(normalizeStep).sort((a,b)=>(a.sort_order-b.sort_order)||(a.step_no-b.step_no));reindexSteps();setOn('swEnabled',ST.config.enabled);setOn('swStrict',ST.config.strict_order!==false);setOn('swTimeout',ST.config.alarm_on_timeout!==false);setOn('swLatch',ST.config.alarm_latch!==false);setOn('swSound',ST.config.web_alarm_enabled!==false);setOn('swTower',false);document.getElementById('stationName').value=ST.config.station_name||'';document.getElementById('autoReset').value=ST.config.auto_reset_mode||'MANUAL';document.getElementById('resetDelay').value=ST.config.idle_reset_sec||0;document.getElementById('chGreen').value=ST.config.tower_green_channel||1;document.getElementById('chYellow').value=ST.config.tower_yellow_channel||2;document.getElementById('chRed').value=ST.config.tower_red_channel||3;packLoad(d.packaging);renderSteps();document.getElementById('status').textContent=`${ST.steps.length} 個步驟`;markDirty(false);await libraryRefresh()}catch(e){toast(`讀取失敗：${e.message}`,true)}}
+async function reloadAll(confirmDirty=false){if(confirmDirty&&(ST.dirty||libraryPending())&&!confirm('放棄尚未儲存的修改並重新載入？'))return;document.getElementById('status').textContent='載入中…';document.querySelector('main').inert=true;document.getElementById('saveBtn').disabled=true;try{const[pr,tr]=await Promise.all([fetch(`${appBase()}/api/products?ts=${Date.now()}`,{cache:'no-store'}),fetch(`${appBase()}/api/templates?ts=${Date.now()}`,{cache:'no-store'})]);if(!pr.ok||!tr.ok)throw new Error('產品或樣板 API 無法讀取');ST.products=await pr.json();ST.templates=await tr.json();const ps=document.getElementById('productSelect');const keep=String(ST.productId||ps.value||'');ps.innerHTML='<option value="">選擇產品</option>'+ST.products.map(p=>`<option data-i18n-skip value="${p.id}">${esc(p.serial)}${p.name?' / '+esc(p.name):''}</option>`).join('');if(keep){ps.value=keep;ST.productId=Number(keep)}const groups=[...new Map(ST.templates.map(t=>[t.product_id,{id:t.product_id,name:`${t.product_serial}${t.product_name?' / '+t.product_name:''}`}])).values()];document.getElementById('tplProductFilter').innerHTML='<option value="">全部來源產品</option>'+groups.map(g=>`<option data-i18n-skip value="${g.id}">${esc(g.name)}</option>`).join('');if(ST.productId)await loadDefinition();else{ST.steps=[];ST.routing={enabled:false,branches:[]};renderSteps();document.getElementById('status').textContent=`${ST.templates.length} 個樣板可用`;markDirty(false)}}catch(e){document.getElementById('status').textContent='載入失敗';toast(e.message,true)}finally{document.querySelector('main').inert=false;document.getElementById('saveBtn').disabled=false}}
+async function loadDefinition(){if((ST.dirty||libraryPending())&&ST.productId&&Number(document.getElementById('productSelect').value)!==ST.productId&&!confirm('切換產品會放棄目前未儲存的修改，確定？')){document.getElementById('productSelect').value=String(ST.productId);return}ST.productId=Number(document.getElementById('productSelect').value||0);vlSetProduct(ST.productId);if(!ST.productId){ST.steps=[];ST.routing={enabled:false,branches:[]};renderSteps();markDirty(false);await libraryRefresh();return}document.getElementById('status').textContent='讀取設定…';document.querySelector('main').inert=true;document.getElementById('saveBtn').disabled=true;try{const r=await fetch(`${appBase()}/api/products/${ST.productId}/sop-definition`);const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);ST.config=d.config||{};ST.revision=d.revision;ST.routing=d.routing||{enabled:false,branches:[]};document.getElementById('finalLogic').value=d.final_logic_mode==='ANY'?'ANY':'ALL';updateRuleExplanation();ST.steps=(d.steps||[]).map(normalizeStep).sort((a,b)=>(a.sort_order-b.sort_order)||(a.step_no-b.step_no));if(window.routeLoaded)routeLoaded();reindexSteps();setOn('swEnabled',ST.config.enabled);setOn('swStrict',ST.config.strict_order!==false);setOn('swTimeout',ST.config.alarm_on_timeout!==false);setOn('swLatch',ST.config.alarm_latch!==false);setOn('swSound',ST.config.web_alarm_enabled!==false);setOn('swTower',false);document.getElementById('stationName').value=ST.config.station_name||'';document.getElementById('autoReset').value=ST.config.auto_reset_mode||'MANUAL';document.getElementById('resetDelay').value=ST.config.idle_reset_sec||0;document.getElementById('chGreen').value=ST.config.tower_green_channel||1;document.getElementById('chYellow').value=ST.config.tower_yellow_channel||2;document.getElementById('chRed').value=ST.config.tower_red_channel||3;packLoad(d.packaging);renderSteps();document.getElementById('status').textContent=`${ST.steps.length} 個步驟`;markDirty(false);await libraryRefresh()}catch(e){toast(`讀取失敗：${e.message}`,true)}finally{document.querySelector('main').inert=false;document.getElementById('saveBtn').disabled=false}}
 
 function addStep(){if(!ST.productId){toast('請先選擇產品',true);return}ST.steps.push(normalizeStep({name:`步驟 ${ST.steps.length+1}`,samples:[]},ST.steps.length));reindexSteps();renderSteps();markDirty()}
 function duplicateStep(i){const src=ST.steps[i];const clone=normalizeStep(JSON.parse(JSON.stringify(src)),i+1);clone.name=`${src.name} - 複製`;delete clone.id;ST.steps.splice(i+1,0,clone);reindexSteps();renderSteps();markDirty()}
 function updateStep(i,k,v){if(['step_no','min_consecutive_hits','hold_ms','timeout_sec'].includes(k))v=Number(v||0);if(['enabled','required','allow_out_of_order','latch_when_done','alarm_if_missing'].includes(k))v=!!v;ST.steps[i][k]=v;renderSteps(false);markDirty()}
 function moveStep(i,d){const j=i+d;if(j<0||j>=ST.steps.length)return;[ST.steps[i],ST.steps[j]]=[ST.steps[j],ST.steps[i]];reindexSteps();renderSteps();markDirty()}
 function moveStepTo(from,to){from=Number(from);to=Number(to);if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=ST.steps.length||to>=ST.steps.length||from===to)return;const[x]=ST.steps.splice(from,1);ST.steps.splice(to,0,x);reindexSteps();renderSteps();markDirty()}
-function disableEmptyFlow(){document.getElementById('packEnabled').checked=false;packChange(false);setOn('swEnabled',false);toast('流程已清空並停用依序檢測；請儲存並套用，樣板會保留')}
+function disableEmptyFlow(){document.getElementById('wfStartMode').value='off';packChange(false);setOn('swEnabled',false);toast('流程已清空並停用依序檢測；請儲存並套用，樣板會保留')}
 function clearFlow(){if(!ST.productId)return;if(!confirm('清空此產品的所有檢查組與流程步驟？樣板與 Label 會保留，儲存並套用後生效。'))return;ST.steps=[];disableEmptyFlow();reindexSteps();renderSteps();markDirty()}
 function deleteStep(i){if(confirm(`刪除步驟「${ST.steps[i].name}」？`)){ST.steps.splice(i,1);if(!ST.steps.length)disableEmptyFlow();reindexSteps();renderSteps();markDirty()}}
 function sampleLabel(s){if(s.existing_sample_id&&Number(s.source_product_id)!==Number(ST.productId))return s.sample_name;const t=ST.templates.find(x=>Number(x.id)===Number(s.source_region_id));return t?`${t.product_serial} / ${t.label}`:(s.sample_name||`Local Sample ${s.existing_sample_id||''}`)}
@@ -272,7 +304,7 @@ function dragOver(e,i){e.preventDefault();e.dataTransfer.dropEffect='move';const
 function dropStep(e,i){e.preventDefault();const card=e.currentTarget,r=card.getBoundingClientRect();let from=Number(e.dataTransfer.getData('text/plain'));if(!Number.isInteger(from))from=ST.dragIndex;let target=i+(e.clientY>=r.top+r.height/2?1:0);if(from<target)target--;target=Math.max(0,Math.min(ST.steps.length-1,target));dragEnd();moveStepTo(from,target)}
 function handleKey(e,i){if(!e.altKey)return;if(e.key==='ArrowUp'){e.preventDefault();moveStep(i,-1)}else if(e.key==='ArrowDown'){e.preventDefault();moveStep(i,1)}}
 
-function renderSteps(){const root=document.getElementById('steps');if(!ST.productId){root.innerHTML='<div class="empty">請先選擇產品</div>';return}if(!ST.steps.length){root.innerHTML='<div class="empty">尚未建立檢查組。按「新增檢查組」，再選取既有 Label。</div>';return}root.innerHTML=ST.steps.map((s,i)=>{const c=stepSampleCounts(s);return `<div class="step-card ${s.enabled?'':'disabled-step'}" data-index="${i}" ondragover="dragOver(event,${i})" ondrop="dropStep(event,${i})"><div class="step-top"><div class="drag-handle" draggable="true" tabindex="0" title="拖拉排序；Alt＋↑／↓也可排序" ondragstart="dragStart(event,${i})" ondragend="dragEnd()" onkeydown="handleKey(event,${i})">⠿</div><div class="step-num">${i+1}</div><div class="step-title-wrap"><input class="input" value="${esc(s.name)}" onchange="updateStep(${i},'name',this.value)" placeholder="步驟名稱"><div class="step-summary"><span>${s.enabled?'啟用':'停用'}</span> · <span>${s.required?'必要':'選用'}</span> · OK ${c.ok} / NG ${c.ng}</div></div><select onchange="updateStep(${i},'logic_mode',this.value)" title="ALL 表示所有 OK 樣板須在同一幀命中"><option value="ANY" ${s.logic_mode==='ANY'?'selected':''}>任一 OK 樣板符合</option><option value="ALL" ${s.logic_mode==='ALL'?'selected':''}>全部 OK 樣板符合（同一畫面）</option></select><div class="mini-actions"><button class="btn mini" ${i===0?'disabled':''} onclick="moveStep(${i},-1)" title="上移">↑</button><button class="btn mini" ${i===ST.steps.length-1?'disabled':''} onclick="moveStep(${i},1)" title="下移">↓</button><button class="btn mini" onclick="duplicateStep(${i})" title="複製整個 Step 與樣板">複製</button><button class="btn mini danger" onclick="deleteStep(${i})">刪</button></div></div><div class="step-content"><details class="step-advanced"><summary>進階判定條件</summary><div class="step-body"><div class="field"><label>步驟狀態</label><select onchange="updateStep(${i},'enabled',this.value==='1')"><option value="1" ${s.enabled?'selected':''}>啟用</option><option value="0" ${!s.enabled?'selected':''}>停用</option></select></div><div class="field"><label>必要性</label><select onchange="updateStep(${i},'required',this.value==='1')"><option value="1" ${s.required?'selected':''}>必要</option><option value="0" ${!s.required?'selected':''}>選用</option></select></div><div class="field"><label>連續命中幀</label><input class="input" type="number" min="1" max="120" value="${s.min_consecutive_hits}" onchange="updateStep(${i},'min_consecutive_hits',this.value)"></div><div class="field"><label>持續時間 ms</label><input class="input" type="number" min="0" max="600000" value="${s.hold_ms}" onchange="updateStep(${i},'hold_ms',this.value)"></div><div class="field"><label>逾時秒數</label><input class="input" type="number" min="0" max="86400" step="0.5" value="${s.timeout_sec}" onchange="updateStep(${i},'timeout_sec',this.value)"></div><div class="field"><label>順序規則</label><select ${document.getElementById('packEnabled').checked?'disabled':''} onchange="updateStep(${i},'allow_out_of_order',this.value==='1')"><option value="0" ${!s.allow_out_of_order?'selected':''}>必須依序</option><option value="1" ${s.allow_out_of_order?'selected':''}>允許提前</option></select></div><div class="field"><label>完成後鎖定</label><select onchange="updateStep(${i},'latch_when_done',this.value==='1')"><option value="1" ${s.latch_when_done?'selected':''}>鎖定完成</option><option value="0" ${!s.latch_when_done?'selected':''}>可回復未完成</option></select></div><div class="field"><label>漏步警報</label><select onchange="updateStep(${i},'alarm_if_missing',this.value==='1')"><option value="1" ${s.alarm_if_missing?'selected':''}>啟用</option><option value="0" ${!s.alarm_if_missing?'selected':''}>停用</option></select></div></div></details><div class="samples"><label class="pack-only pack-check"><input type="checkbox" ${s.final_visible!==false?'checked':''} onchange="updateStep(${i},'final_visible',this.checked)"> <span>完成時仍須看得到這一步的物品</span></label><div class="samples-head"><b style="font-size:11px">辨識樣板</b><button class="btn mini" onclick="openTplModal(${i})">＋ 選擇 OK / NG 樣板</button><span class="sample-rule">${s.logic_mode==='ALL'?'組內：全部 OK 符合':'組內：任一 OK 符合'}</span><span class="status">OK ${c.ok} / NG ${c.ng}</span></div><div class="chips">${s.samples.length?s.samples.map((x,j)=>`<span class="chip ${x.sample_role==='NG'?'ng':'ok'}"><span class="chip-text">${x.sample_role}｜<span data-i18n-skip>${esc(sampleLabel(x))}</span></span>${x.existing_sample_id&&Number(x.source_product_id)!==Number(ST.productId)?`<button onclick="refreshSampleCopy(${i},${j})" title="更新此副本">↻</button>`:''}<button onclick="removeSample(${i},${j})" title="移除">×</button></span>`).join(''):'<span class="hint">尚未選擇樣板；啟用的 Step 至少需要一個 OK 樣板。</span>'}</div></div></div></div>`}).join('')}
+function renderSteps(){const root=document.getElementById('steps');if(!ST.productId){root.innerHTML='<div class="empty">請先選擇產品</div>';return}if(!ST.steps.length){root.innerHTML='<div class="empty">尚未建立檢查組。按「新增檢查組」，再選取既有 Label。</div>';return}root.innerHTML=ST.steps.map((s,i)=>{const c=stepSampleCounts(s);return `<div class="step-card ${s.enabled?'':'disabled-step'}" data-index="${i}" ondragover="dragOver(event,${i})" ondrop="dropStep(event,${i})"><div class="step-top"><div class="drag-handle" draggable="true" tabindex="0" title="拖拉排序；Alt＋↑／↓也可排序" ondragstart="dragStart(event,${i})" ondragend="dragEnd()" onkeydown="handleKey(event,${i})">⠿</div><div class="step-num">${i+1}</div><div class="step-title-wrap"><input class="input" value="${esc(s.name)}" onchange="updateStep(${i},'name',this.value)" placeholder="步驟名稱"><div class="step-summary"><span>${s.enabled?'啟用':'停用'}</span> · <span>${s.required?'必要':'選用'}</span> · OK ${c.ok} / NG ${c.ng}</div></div><select onchange="updateStep(${i},'logic_mode',this.value)" title="ALL 表示所有 OK 樣板須在同一幀命中"><option value="ANY" ${s.logic_mode==='ANY'?'selected':''}>任一 OK 樣板符合</option><option value="ALL" ${s.logic_mode==='ALL'?'selected':''}>全部 OK 樣板符合（同一畫面）</option></select><div class="mini-actions"><button class="btn mini" ${i===0?'disabled':''} onclick="moveStep(${i},-1)" title="上移">↑</button><button class="btn mini" ${i===ST.steps.length-1?'disabled':''} onclick="moveStep(${i},1)" title="下移">↓</button><button class="btn mini" onclick="duplicateStep(${i})" title="複製整個 Step 與樣板">複製</button><button class="btn mini danger" onclick="deleteStep(${i})">刪</button></div></div><div class="step-content"><details class="step-advanced"><summary>進階判定條件</summary><div class="step-body"><div class="field"><label>步驟狀態</label><select onchange="updateStep(${i},'enabled',this.value==='1')"><option value="1" ${s.enabled?'selected':''}>啟用</option><option value="0" ${!s.enabled?'selected':''}>停用</option></select></div><div class="field"><label>必要性</label><select onchange="updateStep(${i},'required',this.value==='1')"><option value="1" ${s.required?'selected':''}>必要</option><option value="0" ${!s.required?'selected':''}>選用</option></select></div><div class="field"><label>連續命中幀</label><input class="input" type="number" min="1" max="120" value="${s.min_consecutive_hits}" onchange="updateStep(${i},'min_consecutive_hits',this.value)"></div><div class="field"><label>持續時間 ms</label><input class="input" type="number" min="0" max="600000" value="${s.hold_ms}" onchange="updateStep(${i},'hold_ms',this.value)"></div><div class="field"><label>逾時秒數</label><input class="input" type="number" min="0" max="86400" step="0.5" value="${s.timeout_sec}" onchange="updateStep(${i},'timeout_sec',this.value)"></div><div class="field"><label>順序規則</label><select ${packEnabled()?'disabled':''} onchange="updateStep(${i},'allow_out_of_order',this.value==='1')"><option value="0" ${!s.allow_out_of_order?'selected':''}>必須依序</option><option value="1" ${s.allow_out_of_order?'selected':''}>允許提前</option></select></div><div class="field"><label>完成後鎖定</label><select onchange="updateStep(${i},'latch_when_done',this.value==='1')"><option value="1" ${s.latch_when_done?'selected':''}>鎖定完成</option><option value="0" ${!s.latch_when_done?'selected':''}>可回復未完成</option></select></div><div class="field"><label>漏步警報</label><select onchange="updateStep(${i},'alarm_if_missing',this.value==='1')"><option value="1" ${s.alarm_if_missing?'selected':''}>啟用</option><option value="0" ${!s.alarm_if_missing?'selected':''}>停用</option></select></div></div></details><div class="samples"><label class="pack-only pack-check"><input type="checkbox" ${s.final_visible!==false?'checked':''} onchange="updateStep(${i},'final_visible',this.checked)"> <span>完成時仍須看得到這一步的物品</span></label><label class="pack-only pack-check"><input type="checkbox" ${s.global_ng?'checked':''} onchange="updateStep(${i},'global_ng',this.checked)"> <span>此組 NG 跨 Step 生效（局部模式）</span></label><div class="samples-head"><b style="font-size:11px">辨識樣板</b><button class="btn mini" onclick="openTplModal(${i})">＋ 選擇 OK / NG 樣板</button><span class="sample-rule">${s.logic_mode==='ALL'?'組內：全部 OK 符合':'組內：任一 OK 符合'}</span><span class="status">OK ${c.ok} / NG ${c.ng}</span></div><div class="chips">${s.samples.length?s.samples.map((x,j)=>`<span class="chip ${x.sample_role==='NG'?'ng':'ok'}"><span class="chip-text">${x.sample_role}｜<span data-i18n-skip>${esc(sampleLabel(x))}</span></span>${x.existing_sample_id&&Number(x.source_product_id)!==Number(ST.productId)?`<button onclick="refreshSampleCopy(${i},${j})" title="更新此副本">↻</button>`:''}<button onclick="removeSample(${i},${j})" title="移除">×</button></span>`).join(''):'<span class="hint">尚未選擇樣板；啟用的 Step 至少需要一個 OK 樣板。</span>'}</div></div></div></div>`}).join('')}
 
 function openTplModal(i){ST.editStep=i;document.getElementById('modalStepName').textContent=`Step ${i+1}｜${ST.steps[i].name}`;document.getElementById('tplSearch').value='';document.getElementById('selectedOnly').checked=false;document.getElementById('tplModal').classList.add('open');renderTemplates()}
 function closeTplModal(){document.getElementById('tplModal').classList.remove('open');renderSteps();ST.editStep=-1}
@@ -285,9 +317,9 @@ function selectVisibleByHint(hint,role){visibleTemplates().filter(t=>String(t.sa
 function renderTemplates(){if(ST.editStep<0)return;const rows=visibleTemplates(),s=ST.steps[ST.editStep],c=stepSampleCounts(s);document.getElementById('modalCounts').textContent=`目前 Step：OK ${c.ok} / NG ${c.ng}`;document.getElementById('tplList').innerHTML=rows.length?rows.map(t=>{const role=currentRole(t.id);return`<div class="tpl-row ${role?'selected':''}"><div><div class="tpl-name" data-i18n-skip>${esc(t.label||`Region ${t.id}`)}</div><div class="tpl-product" data-i18n-skip>${esc(t.product_serial)}${t.product_name?' / '+esc(t.product_name):''}</div></div><div class="tpl-product tpl-meta">ROI ${t.w}×${t.h} / threshold ${Number(t.threshold||0).toFixed(2)} / margin ${Number(t.search_margin||0)}</div><div><span class="badge ${String(t.sample_hint).toLowerCase()}">${esc(t.sample_hint||'OK')}</span></div><label class="role"><input type="checkbox" ${role==='OK'?'checked':''} onchange="setTemplateRole(${t.id},'OK',this.checked)">OK</label><label class="role ng"><input type="checkbox" ${role==='NG'?'checked':''} onchange="setTemplateRole(${t.id},'NG',this.checked)">NG</label></div>`}).join(''):'<div class="empty">沒有符合條件的樣板</div>'}
 
 function configBody(){return{enabled:on('swEnabled'),strict_order:on('swStrict'),completion_mode:'ALL_REQUIRED',auto_reset_mode:document.getElementById('autoReset').value,idle_reset_sec:Number(document.getElementById('resetDelay').value||0),alarm_on_skip:on('swStrict'),alarm_on_timeout:on('swTimeout'),alarm_latch:on('swLatch'),web_alarm_enabled:on('swSound'),tower_light_enabled:false,tower_green_channel:Number(document.getElementById('chGreen').value),tower_yellow_channel:Number(document.getElementById('chYellow').value),tower_red_channel:Number(document.getElementById('chRed').value),station_name:document.getElementById('stationName').value.trim()}}
-function validateDefinition(){if(!ST.productId)return'請先選擇產品';if(on('swEnabled')&&!ST.steps.some(x=>x.enabled))return'啟用 SOP 前至少需要一個啟用的 Step';for(let i=0;i<ST.steps.length;i++){const s=ST.steps[i];if(!s.name.trim())return`Step ${i+1} 尚未命名`;const ok=s.samples.filter(x=>x.sample_role==='OK').length;if(s.enabled&&ok===0)return`Step ${i+1}「${s.name}」至少需要一個 OK 樣板`;if(s.min_consecutive_hits<1||s.min_consecutive_hits>120)return`Step ${i+1} 的連續命中幀需介於 1～120`;if(s.hold_ms<0||s.hold_ms>600000)return`Step ${i+1} 的持續時間超出範圍`;if(s.timeout_sec<0||s.timeout_sec>86400)return`Step ${i+1} 的逾時秒數超出範圍`}return''}
+function validateDefinition(){const routingError=window.routeValidate?routeValidate():'';if(routingError)return routingError;if(!ST.productId)return'請先選擇產品';if(on('swEnabled')&&!ST.steps.some(x=>x.enabled))return'啟用 SOP 前至少需要一個啟用的 Step';for(let i=0;i<ST.steps.length;i++){const s=ST.steps[i];if(!s.name.trim())return`Step ${i+1} 尚未命名`;const ok=s.samples.filter(x=>x.sample_role==='OK').length;if(s.enabled&&ok===0)return`Step ${i+1}「${s.name}」至少需要一個 OK 樣板`;if(s.min_consecutive_hits<1||s.min_consecutive_hits>120)return`Step ${i+1} 的連續命中幀需介於 1～120`;if(s.hold_ms<0||s.hold_ms>600000)return`Step ${i+1} 的持續時間超出範圍`;if(s.timeout_sec<0||s.timeout_sec>86400)return`Step ${i+1} 的逾時秒數超出範圍`}return''}
 async function validateTemplateRefsBeforeSave(){try{const r=await fetch(`${appBase()}/api/templates?ts=${Date.now()}`,{cache:'no-store'});if(!r.ok)throw new Error(`HTTP ${r.status}`);const fresh=await r.json();const liveIds=new Set(fresh.map(t=>Number(t.id)));ST.templates=fresh;for(let i=0;i<ST.steps.length;i++){for(const smp of (ST.steps[i].samples||[])){const rid=Number(smp.source_region_id||0);if(rid>0&&!liveIds.has(rid)&&!smp.existing_sample_id){return `Step ${i+1}「${ST.steps[i].name}」引用的樣板「${smp.sample_name||rid}」已被刪除或重新建立，請重新選擇樣板`;}}}return''}catch(e){return`無法重新確認樣板清單：${e.message}`}}
-async function saveAllInternal(){const refErr=await validateTemplateRefsBeforeSave();if(refErr){toast(refErr,true);document.getElementById('status').textContent='樣板需要重新確認';return}const err=validateDefinition();if(err){toast(err,true);return}reindexSteps();document.getElementById('status').textContent='儲存中…';document.getElementById('saveBtn').disabled=true;const steps=ST.steps.map((s,i)=>({...s,step_no:i+1,sort_order:i,samples:s.samples.map(x=>({source_region_id:x.source_region_id||null,existing_sample_id:x.existing_sample_id||null,sample_role:x.sample_role,sample_name:x.sample_name}))}));try{const r=await fetch(`${appBase()}/api/products/${ST.productId}/sop-definition`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({packaging:packBody(),config:configBody(),final_logic_mode:document.getElementById('finalLogic').value,steps,groups:steps,items:steps})});const d=await r.json().catch(()=>({}));if(!r.ok||!d.ok)throw new Error(d.error||`HTTP ${r.status}`);markDirty(false);const ar=await fetch(`${basePath()}/api/edge/apply`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_id:ST.productId}),signal:AbortSignal.timeout(25000)});const ad=await ar.json();if(!ar.ok||!ad.success){document.getElementById('status').textContent='已儲存，尚未套用';toast('已儲存，尚未套用：'+(ad.error||'請重試'),true);return}await loadDefinition();toast(ad.message||'已儲存並套用');document.getElementById('status').textContent=ad.message||'已套用'}catch(e){document.getElementById('status').textContent=ST.dirty?'儲存失敗':'已儲存，套用未完成';toast(`${ST.dirty?'儲存失敗':'已儲存，套用未完成'}：${e.message}`,true)}finally{document.getElementById('saveBtn').disabled=false}}
+async function saveAllInternal(){const refErr=await validateTemplateRefsBeforeSave();if(refErr){toast(refErr,true);document.getElementById('status').textContent='樣板需要重新確認';return}const err=validateDefinition();if(err){toast(err,true);return}reindexSteps();document.getElementById('status').textContent='儲存中…';document.getElementById('saveBtn').disabled=true;const steps=ST.steps.map((s,i)=>({...s,step_no:i+1,sort_order:i,samples:s.samples.map(x=>({source_region_id:x.source_region_id||null,existing_sample_id:x.existing_sample_id||null,sample_role:x.sample_role,sample_name:x.sample_name}))}));try{const r=await fetch(`${appBase()}/api/products/${ST.productId}/sop-definition`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({routing:routeBody(),expected_revision:ST.revision,packaging:packBody(),config:configBody(),final_logic_mode:document.getElementById('finalLogic').value,steps,groups:steps,items:steps})});const d=await r.json().catch(()=>({}));if(!r.ok||!d.ok)throw new Error(d.error||`HTTP ${r.status}`);markDirty(false);const ar=await fetch(`${basePath()}/api/edge/apply`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_id:ST.productId}),signal:AbortSignal.timeout(25000)});const ad=await ar.json();if(!ar.ok||!ad.success){document.getElementById('status').textContent='已儲存，尚未套用';toast('已儲存，尚未套用：'+(ad.error||'請重試'),true);return}await loadDefinition();toast(ad.message||'已儲存並套用');document.getElementById('status').textContent=ad.message||'已套用'}catch(e){document.getElementById('status').textContent=ST.dirty?'儲存失敗':'已儲存，套用未完成';toast(`${ST.dirty?'儲存失敗':'已儲存，套用未完成'}：${e.message}`,true)}finally{document.getElementById('saveBtn').disabled=false}}
 
 
 // ══════════════════════════════════════════════════════════════
@@ -996,7 +1028,7 @@ function renderTable() {
     tr.className = r._sel ? 'rsel' : '';
     const capIdx = r._captureId ? VL.captures.findIndex(c => c.id === r._captureId) : -1;
     const capBadge = (multiCapture && capIdx >= 0)
-      ? ` <span title="來自工作區畫面 #${capIdx+1}" style="font-size:9px;color:var(--cyan);border:1px solid currentColor;border-radius:3px;padding:0 3px;">#${capIdx+1}</span>`
+      ? ` <span title="來自檢測區畫面 #${capIdx+1}" style="font-size:9px;color:var(--cyan);border:1px solid currentColor;border-radius:3px;padding:0 3px;">#${capIdx+1}</span>`
       : '';
     const timeBadge = r._videoTimeLabel
       ? `<div style="font-size:10px;color:var(--muted);margin-top:2px;">@ ${esc(r._videoTimeLabel)}</div>` : '';
@@ -1020,7 +1052,7 @@ function renderTable() {
       <td style="white-space:nowrap">
         <button class="btn mini" onclick="vlAssignToStep(${i})">加入</button>
         <button class="btn mini danger" onclick="delRegion(${i})">刪除</button>
-        <div class="pack-only pack-role"><select class="mini-select" id="vlPackRole_${i}"><option value="packVacant">工作區清空</option><option value="packReady">空箱就位</option><option value="packPresence">定位特徵</option></select><button class="btn mini" onclick="packAssign(${i})">設為循環條件</button></div>
+        <div class="pack-only pack-role"><select class="mini-select" id="vlPackRole_${i}"><option value="packVacant">檢測區清空</option><option value="packReady">起始承載區就位</option><option value="packPresence">定位特徵</option></select><button class="btn mini" onclick="packAssign(${i})">設為循環條件</button></div>
       </td>`;
     tr.addEventListener('click', e => {
       if (['INPUT','BUTTON','SELECT','OPTION'].includes(e.target.tagName)) return;
@@ -1110,7 +1142,7 @@ async function vlAssignToStepInternal(i) {
 async function vlSetProduct(pid) {
   resetAll();
   VL.selectedPid = pid || null;
-  if (!pid) { setStatus('請先於左側選擇產品'); return; }
+  if (!pid) { setStatus('請先選擇產品'); return; }
   setStatus('');
   await restoreRefImg(pid);
 }
@@ -1218,6 +1250,7 @@ async function vlAssignToStep(i){return studioMutation(()=>vlAssignToStepInterna
 </script>
 <script src="/static/template_studio.js?v=2.4.7"></script>
 <script src="/static/label_zoom.js?v=2.4.7"></script>
-<script src="/static/packaging_setup.js?v=2.4.7"></script>
+<script src="/static/packaging_setup.js?v=20261118-trigger-layout"></script>
+<script src="/static/conditional_flow.js?v=20261207"></script>
 </body>
 </html>

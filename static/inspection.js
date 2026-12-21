@@ -17,6 +17,7 @@ function renderInspection(s){
 async function refreshInspection(){try{renderInspection(await req(A+'/inspection'))}catch(e){$('inspectionCapture').disabled=true;$('inspectionHint').textContent='無法讀取檢測狀態，請重新整理後再操作。'}}
 async function inspectionAction(action){
  if(inspectionBusy)return;
+ if(action==='capture')liveNotice.dismiss();
  const requestedPreference=$('inspectionRequireSN').checked;
  inspectionBusy=true;renderInspection(inspectionState);
  try{
@@ -26,6 +27,7 @@ async function inspectionAction(action){
   const s=await response.json();
   if(!response.ok){inspectionToken=null;inspectionPending=null;throw Error(s.error||'檢測失敗');}
   inspectionToken=null;inspectionPending=null;if(action==='close')$('inspectionSN').value='';renderInspection(s);
+  if(action==='capture')liveNotice.photo(s.last);
   if(action==='capture')message('已保存檢測紀錄','ok');
  }catch(e){message(e.message,'err');await refreshInspection();}
  finally{inspectionBusy=false;renderInspection(inspectionState);}

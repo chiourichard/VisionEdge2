@@ -13,15 +13,15 @@ def register(app, edge, path):
             return
         match = re.match(r'^/api/products/(\d+)(?:/|$)', request.path)
         if match and int(match[1]) == edge.cfg.product_id and pack.cycle_id and request.method in ('POST','PUT','DELETE'):
-            return jsonify(error='包裝循環進行中，請先取走產品或中止此箱，再修改設定'), 409
+            return jsonify(error='檢測循環進行中，請先取走產品或中止本輪，再修改設定'), 409
         if request.path in ('/api/edge/sop/reset','/api/edge/sop/finish') and request.method == 'POST':
-            return jsonify(error='影像包裝會自動完成與換箱；需要放棄此箱時請使用「中止此箱」'), 409
+            return jsonify(error='影像觸發循環會自動完成與開始下一輪；需要放棄本輪時請使用「中止本輪」'), 409
 
     @app.route('/api/edge/packaging/cancel', methods=['POST'])
     def cancel():
         with edge.control_lock:
             if not edge.packaging:
-                return jsonify(error='尚未啟用影像包裝循環'), 409
+                return jsonify(error='尚未啟用影像觸發循環'), 409
             edge.packaging.cancel()
             summary = edge.packaging.summary()
             with edge.lock:
@@ -32,7 +32,7 @@ def register(app, edge, path):
     def acknowledge():
         with edge.control_lock:
             if not edge.packaging or not edge.status()['inference_ready']:
-                return jsonify(error='影像包裝循環尚未就緒'), 409
+                return jsonify(error='影像觸發循環尚未就緒'), 409
             edge.packaging.acknowledge()
             summary = edge.packaging.summary()
             with edge.lock:
@@ -52,7 +52,7 @@ def register(app, edge, path):
             row=db.execute('SELECT * FROM cycles WHERE id=?',(cycle_id,)).fetchone()
             events=db.execute('SELECT id,created,kind,metadata,length(raw) AS has_image FROM events WHERE cycle_id=? ORDER BY created,rowid',(cycle_id,)).fetchall()
         if not row:
-            return jsonify(error='找不到包裝紀錄'),404
+            return jsonify(error='找不到循環紀錄'),404
         return jsonify(cycle=dict(row),events=[dict(x) for x in events])
 
     @app.route('/api/edge/packaging/evidence/<event_id>/<kind>')

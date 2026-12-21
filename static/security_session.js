@@ -1,0 +1,1 @@
+/* Compatibility for cached pages. VisionEdge has no browser session. */

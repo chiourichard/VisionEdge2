@@ -16,3 +16,62 @@ header{background:#ffffffed;height:auto;min-height:64px;flex-wrap:wrap;padding:1
 #captureStripItems button{width:24px!important;height:24px!important;line-height:24px!important;font-size:17px!important}
 .toolbar #editControls{order:3;flex:1 0 100%;flex-wrap:wrap}.toolbar #saveControls{order:2}.toolbar #modeLabel{order:0}
 #imageTestDialog{margin:auto;width:min(900px,calc(100vw - 32px));max-height:85vh}#imageTestResults strong{display:block;margin:5px 0;font-size:15px}#imageTestResults button{margin-top:6px}
+
+/* Label workspace: usable scroll targets and adjustable table height. */
+.region-panel{height:260px;min-height:140px;max-height:none}
+.region-panel-head{flex-wrap:wrap;flex-shrink:0}
+.region-table-wrap{min-height:0;max-height:none;overflow:auto;scrollbar-gutter:stable}
+.region-table-wrap th{z-index:1}.region-table-wrap td{height:44px}
+.region-table-wrap::-webkit-scrollbar,#canvasWrap::-webkit-scrollbar{width:18px;height:18px}
+.region-table-wrap::-webkit-scrollbar-track,#canvasWrap::-webkit-scrollbar-track{background:#e4e9ef}
+.region-table-wrap::-webkit-scrollbar-thumb,#canvasWrap::-webkit-scrollbar-thumb{background:#718096;border:3px solid #e4e9ef;border-radius:10px;min-height:36px}
+.region-table-wrap::-webkit-scrollbar-thumb:hover{background:#365b86}
+.label-panel-resizer{height:30px;flex:none;display:flex;align-items:center;justify-content:center;gap:10px;background:#eaf1f9;color:#365b86;cursor:ns-resize;touch-action:none;user-select:none;font-size:12px;border-top:1px solid #b8cbe0;border-bottom:1px solid #b8cbe0}
+.label-panel-resizer:focus-visible{outline:3px solid #0071e3;outline-offset:-3px}
+.label-panel-size{margin-left:auto;display:flex;gap:6px}.label-panel-size button{min-width:44px;min-height:36px}
+.content{min-height:0}.main{min-height:0}
+@media(max-height:650px){.content{overflow:auto}#canvasWrap{flex-shrink:0}}
+/* Card browser replaces the wide, scroll-dependent label table. */
+.label-card-panel{height:350px;min-height:350px;max-height:none}
+.label-card-panel .region-panel-head{padding:6px 12px;gap:8px}
+.label-browser-tools{display:flex;gap:10px;padding:8px 12px;flex:none;border-bottom:1px solid #dfe2e7}
+.label-browser-tools input{flex:1;min-width:0;min-height:40px}.label-browser-tools button,.label-browser-nav button{min-height:40px}
+.label-card-panel .region-table-wrap{padding:10px;min-height:180px;overflow:auto}
+.label-card-panel table,.label-card-panel tbody{display:block;width:100%}
+.label-card-panel thead{display:none}
+.label-card-panel tbody{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.label-card-panel tr{display:grid;grid-template-columns:56px repeat(3,minmax(0,1fr));gap:7px;padding:10px;border:1px solid #c9d3df;border-radius:12px;background:#fff;align-content:start;min-width:0}
+.label-card-panel tr[hidden]{display:none}
+.label-card-panel tr.rsel{border:2px solid #0071e3;padding:9px;background:#eaf3ff}
+.label-card-panel td{display:block;height:auto;padding:0;border:0;font-size:13px;min-width:0;overflow-wrap:anywhere;background:transparent!important}
+.label-card-panel td::before{content:attr(data-field);display:block;color:#627086;font-size:11px;margin-bottom:3px}
+.label-card-panel td:nth-child(1){grid-column:1/-1;display:flex;align-items:center;gap:8px}
+.label-card-panel td:nth-child(1)::before{display:none}
+.label-locate{margin-left:auto;min-height:36px}.label-coordinates{font-size:11px}
+.label-card-panel td:nth-child(2){grid-row:2/4}.label-card-panel td:nth-child(2)::before{display:none}
+.label-card-panel td:nth-child(3){grid-column:2/4}.label-card-panel td:nth-child(4){grid-column:4}
+.label-card-panel td:nth-child(n+5):nth-child(-n+8){display:none}
+.label-card-panel td:nth-child(9){grid-column:2}.label-card-panel td:nth-child(10){grid-column:3}
+.label-card-panel td.label-actions{position:static;min-width:0;box-shadow:none;grid-column:4;text-align:left}
+.label-card-panel .region-table-wrap input[type=text],.label-card-panel .region-table-wrap input[type=number],.label-card-panel select{width:100%!important;min-height:38px;font-size:14px!important}
+.label-browser-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;background:#f5f7fa;flex:none}
+.label-browser-nav span{font-size:13px}.label-browser-empty{padding:20px;color:#69717d}
+.label-manager-expanded{position:fixed;inset:12px;z-index:1000;height:auto!important;min-height:0;box-shadow:0 0 0 20px #14203399,0 10px 60px #0005;border-radius:14px}
+.label-manager-expanded .region-table-wrap{flex:1}.label-manager-expanded tbody{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:759px){.label-card-panel tbody,.label-manager-expanded tbody{grid-template-columns:1fr}.sidebar{width:130px}.label-card-panel{height:370px;min-height:370px}}
+@media(max-height:800px){.content{overflow-y:auto}#canvasWrap{flex-shrink:0;min-height:160px}}
+
+/* Full-height right-hand label editor. */
+.label-side-layout{flex-direction:row;overflow:hidden!important;min-height:0;gap:0}
+.label-image-stage{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:auto}
+.label-image-stage #canvasWrap{min-height:160px;flex:1}
+.label-side-layout .label-card-panel{width:410px;max-width:46%;min-width:330px;height:auto;min-height:0;align-self:stretch;border-left:1px solid #c9d3df;border-top:0}
+.label-card-panel .region-table-wrap{flex:1;min-height:0;overflow-y:scroll;overflow-x:hidden;scrollbar-gutter:stable}
+.label-card-panel tbody{grid-template-columns:1fr!important;gap:12px}
+.label-card-panel .region-panel-head{padding:10px;gap:6px}.label-card-panel .region-panel-head .btn{padding:8px;min-height:40px}
+.label-card-panel tr{grid-template-columns:44px repeat(3,minmax(0,1fr))}
+.label-card-panel .label-actions .btn{min-width:0;width:100%;padding:6px}
+.label-card-panel .region-table-wrap::-webkit-scrollbar{width:20px}
+.label-card-panel .region-table-wrap::-webkit-scrollbar-thumb{background:#587596;border:3px solid #e4e9ef}
+@media(max-width:900px){.sidebar{width:120px}.label-side-layout .label-card-panel{width:350px;min-width:310px;max-width:48%}.label-image-stage .zoom-tools{gap:4px}}
+@media(max-width:640px){.label-side-layout{flex-direction:column;overflow:auto!important}.label-side-layout .label-card-panel{width:100%;max-width:none;min-width:0;min-height:420px}.label-image-stage{min-height:360px;flex:none}}

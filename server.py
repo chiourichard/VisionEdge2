@@ -1763,6 +1763,8 @@ def run_inspection_frame(src, product_id, method, draw_vis=True):
         steps,
         vc.load_product_final_logic_mode(DB_PATH, product_id),
     )
+    from conditional_flow import attach
+    attach(cache, DB_PATH, product_id)
     all_pass, results, vis = vc.run_inference(
         src,
         cache,
@@ -2269,7 +2271,9 @@ def get_sop_definition(pid):
     conn = get_db()
     try:
         import packaging_cycle as pc
-        return jsonify({'ok': True, 'packaging': pc.load_settings(conn, pid), 'final_logic_mode': _get_product_final_logic_mode(conn, pid),
+        import conditional_flow as cf
+        revision = conn.execute('SELECT revision FROM runtime_revisions WHERE product_id=?', (pid,)).fetchone()
+        return jsonify({'ok': True, 'revision': revision[0] if revision else 0, 'routing': cf.load(conn, pid), 'packaging': pc.load_settings(conn, pid), 'final_logic_mode': _get_product_final_logic_mode(conn, pid),
                         'config': _load_sop_config(conn, pid),
                         'steps': _load_inspection_items(conn, pid, enabled_only=False)})
     finally:
@@ -2282,12 +2286,23 @@ def save_sop_definition(pid):
     conn = get_db()
     try:
         import packaging_cycle as pc
+        import conditional_flow as cf
+        conn.execute('BEGIN IMMEDIATE')
+        revision = conn.execute('SELECT revision FROM runtime_revisions WHERE product_id=?', (pid,)).fetchone()
+        if 'expected_revision' in data and data['expected_revision'] != (revision[0] if revision else 0):
+            conn.rollback()
+            return jsonify(ok=False, error='設定已被其他視窗更新，請重新載入'), 409
+        previous_route = cf.load(conn, pid)
+        if previous_route['enabled'] and 'routing' not in data:
+            raise ValueError('條件分流已啟用，請使用新版流程設定一併儲存分支')
         previous = pc.load_settings(conn, pid)
         if previous['enabled'] and 'packaging' not in data:
             raise ValueError('影像包裝已啟用，請使用新版流程設定一併儲存循環條件')
         pack = pc.validate_settings(conn, pid, data.get('packaging', previous), data.get('steps', []),
                                     bool((data.get('config') or {}).get('enabled')))
+        routing = cf.validate(conn, pid, data.get('routing', previous_route), data.get('steps', []), data.get('config') or {}, pack)
         result = _save_inspection_items_data(conn, pid, data)
+        cf.save(conn, pid, routing)
         pc.save_settings(conn, pid, pack)
         cfg = _save_sop_config(conn, pid, data.get('config') or {})
         conn.commit()

@@ -125,9 +125,12 @@ def register_inspections(app, edge, base, path):
             # No evidence of an explicit reject is never represented as confirmed NG.
             now = time.time()
             cycle_id = active['id'] if active else str(uuid.uuid4())
-            metadata = {'product_id': pid, 'product_name': (product or {}).get('name', ''),
+            metadata = {'product_id': pid, 'product_serial': (product or {}).get('serial', ''), 'product_name': (product or {}).get('name', ''),
                         'revision': str(revision), 'sn': sn, 'verdict': verdict,
                         'scope': 'snapshot_only', 'results': results, 'rules': rules, 'created': now}
+            if getattr(mgr.get(), 'routing', {}).get('enabled'):
+                metadata['routing'] = copy.deepcopy(mgr.get().last_route)
+                metadata['disposition'] = 'BYPASS_PASS' if passed and mgr.get().last_route.get('action') == 'bypass' else 'INSPECTED_PASS' if passed else verdict
             blobs = []
             for img in (frame, vis if vis is not None else prepared):
                 ok, encoded = base.vc.cv2.imencode('.jpg', img)
@@ -142,6 +145,11 @@ def register_inspections(app, edge, base, path):
                                (token, cycle_id, now, verdict, json.dumps(metadata, ensure_ascii=False, default=str), *blobs))
             except (sqlite3.Error, OSError):
                 return jsonify(error='紀錄儲存失敗，請檢查磁碟後重試'), 500
+            if hasattr(edge,'score_review'):
+                try:
+                    edge.score_review.capture(edge,results,rules,None,snapshot=True)
+                except Exception as exc:
+                    app.logger.warning('Score review: %s',exc)
             return jsonify(attempt={'id': token, 'cycle_id': cycle_id, 'verdict': verdict}, **store.state())
 
     @app.route('/api/edge/history')

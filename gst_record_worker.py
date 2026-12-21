@@ -102,6 +102,10 @@ def run(args):
                 flow = src.emit('push-buffer', buffer)
                 if flow != Gst.FlowReturn.OK:
                     raise RuntimeError('appsrc push-buffer failed: ' + str(flow))
+                if index == 0:
+                    # MP4 muxers may buffer their header until EOS. Acknowledge
+                    # pipeline setup and accepted input without waiting on file size.
+                    print('VISIONEDGE_RECORDER_READY', file=sys.stderr, flush=True)
                 index += 1
             if index == 0:
                 raise RuntimeError('No BGR frames received')

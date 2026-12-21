@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VisionEdge 即時監看</title>
+<style>
+:root{font:16px system-ui,sans-serif;color:#16181d;background:#f5f5f7}
+*{box-sizing:border-box}
+main{max-width:1180px;margin:auto;padding:clamp(16px,4vw,42px)}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:clamp(22px,4vw,34px)}
+a{padding:8px 16px;border-radius:20px;background:#fff;color:#0059ae;text-decoration:none}
+.status{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}
+.status span{background:white;border-radius:12px;padding:8px 14px}
+.frame{min-height:180px;aspect-ratio:16/9;background:#171921;color:#e7e8ef;border-radius:18px;display:grid;place-items:center;overflow:hidden}
+img{display:block;width:100%;height:100%;object-fit:contain}
+[hidden]{display:none}
+</style>
+<main>
+  <header><h1>VisionEdge 即時監看</h1><a href="/login">管理登入</a></header>
+  <div class="status" aria-live="polite"><span id="camera">連線中</span><span id="verdict">檢測結果：—</span><span id="record" hidden>錄影中</span></div>
+  <div class="frame"><img id="image" alt="相機即時畫面" hidden><span id="empty">等待相機畫面</span></div>
+</main>
+<script>
+const camera = document.getElementById('camera');
+const verdict = document.getElementById('verdict');
+const record = document.getElementById('record');
+const image = document.getElementById('image');
+const empty = document.getElementById('empty');
+let objectUrl;
+function clearFrame(message) {
+  image.hidden = true;
+  image.removeAttribute('src');
+  if (objectUrl) URL.revokeObjectURL(objectUrl);
+  objectUrl = undefined;
+  empty.textContent = message;
+  empty.hidden = false;
+}
+async function refresh() {
+  try {
+    const options = {cache:'no-store', signal:AbortSignal.timeout(5000)};
+    const response = await fetch('/api/edge/public-status', options);
+    if (!response.ok) throw new Error('Status unavailable');
+    const state = await response.json();
+    camera.textContent = state.frame_fresh ? '即時連線' : state.running ? '等待影像' : '相機未啟動';
+    const labels = {COMPLETE:'流程完成',ALARM:'警報',PASS:'PASS',FAIL:'FAIL',RUNNING:'檢測中',PREVIEW:'預覽'};
+    verdict.textContent = '檢測結果：' + (state.result_fresh ? (labels[state.verdict] || '—') : '—');
+    record.hidden = !(state.recording || state.workflow_recording);
+    if (state.frame_fresh) {
+      const frame = await fetch('/api/edge/public-frame.jpg', options);
+      if (!frame.ok) throw new Error('Frame unavailable');
+      if (frame.status === 204) {
+        clearFrame('等待相機畫面');
+      } else {
+        const nextUrl = URL.createObjectURL(await frame.blob());
+        image.src = nextUrl;
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        objectUrl = nextUrl;
+        empty.hidden = true;
+        image.hidden = false;
+      }
+    } else clearFrame('等待相機畫面');
+  } catch {
+    camera.textContent = '連線中斷，正在重試';
+    verdict.textContent = '檢測結果：—';
+    record.hidden = true;
+    clearFrame('等待連線恢復');
+  } finally {
+    setTimeout(refresh, 750);
+  }
+}
+refresh();
+</script>

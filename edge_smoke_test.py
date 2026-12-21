@@ -34,6 +34,11 @@ class FakeCacheManager:
 
 
 class FakeSopEngine:
+    correction = None
+    steps = [{'id': 1, 'step_no': 1}]
+    def scoped_rules(self, rules):
+        return [rule for rule in rules if rule.get('id') == 1]
+
     def __init__(self, steps, cfg):
         self.n = 0
     def summary(self):
@@ -55,9 +60,10 @@ class FakeSopEngine:
     def interrupt(self, reason=''): return self.summary()
 
 
-def fake_run_inference(frame, cache, method=None, draw_vis=True):
+def fake_run_inference(frame, cache, method=None, draw_vis=True, draw_verdict=True):
     vis = frame.copy()
-    cv2.putText(vis, 'FAKE PASS', (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+    if draw_verdict:
+        cv2.putText(vis, 'FAKE PASS', (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
     cache.last_rule_results = [{'id': 1, 'name': 'fake', 'pass': True}]
     return True, [{'label': 'fake', 'pass': True, 'score': .99}], vis
 

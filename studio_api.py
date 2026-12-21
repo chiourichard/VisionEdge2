@@ -96,9 +96,12 @@ def register(app,base,edge):
     if active and (getattr(edge,'inspection_active',lambda:False)() or (edge.packaging and edge.packaging.cycle_id) or edge.status()['recording']):
      return jsonify(error='請先結束目前工件並停止錄影，再修改引用中的樣板'),409
     if request.method=='DELETE':
-     from packaging_cycle import load_settings
-     pack=load_settings(db,pid)
-     if refs or rid in [pack.get(k) for k in ('vacant_region_id','ready_region_id','presence_region_id')]:return jsonify(error='樣板仍被規則或包裝條件引用，請先移除引用'),409
+     from conditional_flow import references as route_references
+     if route_references(db,pid,rid):return jsonify(error='樣板仍被條件分支引用，請先移除分支引用'),409
+     if refs:return jsonify(error='樣板仍被規則或包裝條件引用，請先移除引用'),409
+     from packaging_cycle import prepare_label_deletion
+     conflict=prepare_label_deletion(db,pid,{rid})
+     if conflict:return jsonify(error=conflict),409
      db.execute('DELETE FROM regions WHERE id=?',(rid,))
     else:
      name=str(data.get('label','')).strip();threshold=float(data['threshold']);margin=int(data['search_margin'])

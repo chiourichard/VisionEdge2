@@ -42,13 +42,15 @@ def register(app,base,edge):
       x,y,w,h=map(int,coords)
       if min(x,y)<0 or min(w,h)<2 or x+w>image.shape[1] or y+h>image.shape[0]:raise ValueError('樣板超出原圖範圍')
     deleted=set(old)-seen
-    from packaging_cycle import load_settings
-    pack=load_settings(db,pid)
-    if deleted.intersection(pack.get(k) for k in ('vacant_region_id','ready_region_id','presence_region_id')):
-     return jsonify(error='樣板仍被規則或包裝條件引用，請先移除引用'),409
+    from conditional_flow import references as route_references
+    if any(route_references(db,pid,rid) for rid in deleted):
+     return jsonify(error='樣板仍被條件分支引用，請先移除分支引用'),409
     for rid in deleted:
      if db.execute('SELECT 1 FROM inspection_item_templates t JOIN inspection_items i ON i.id=t.item_id WHERE t.source_region_id=? AND i.product_id=?',(rid,pid)).fetchone() or db.execute('SELECT 1 FROM inspection_rule_items WHERE region_id=?',(rid,)).fetchone():
       return jsonify(error='樣板仍被規則或包裝條件引用，請先移除引用'),409
+    from packaging_cycle import prepare_label_deletion
+    conflict=prepare_label_deletion(db,pid,deleted)
+    if conflict:return jsonify(error=conflict),409
     result=base._sync_product_regions(db,pid,body)
     if result.get('warnings'):raise ValueError('；'.join(result['warnings']))
     if body.get('clear_reference'):

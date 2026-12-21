@@ -9,6 +9,8 @@ can be overridden for development from the environment/CLI.
 from __future__ import annotations
 
 import argparse
+import time
+import threading
 import atexit
 import configparser
 import os
@@ -18,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from flask import Response, jsonify, request, send_from_directory, stream_with_context
+from flask import Response, jsonify, redirect, request, send_from_directory, stream_with_context
 
 import server as base
 from edge_runtime import EdgeRuntime
@@ -76,6 +78,18 @@ from studio_api import register as register_studio
 register_studio(app, base, EDGE)
 from workspace_api import register as register_workspace
 register_workspace(app, base, EDGE)
+from conditional_flow import register as register_routing
+register_routing(app, base, EDGE)
+from structured_flow import register as register_structured
+register_structured(app, base, EDGE)
+from archive_storage import ArchiveManager, register_archive
+ARCHIVE = ArchiveManager(BASE_DIR)
+EDGE.auto_archive = ARCHIVE
+register_archive(app, ARCHIVE)
+import capture_archive
+capture_archive.on_publish = ARCHIVE.notify_media
+from external_devices import DEVICE_PATH, register_external_devices
+register_external_devices(app, EDGE, DEVICE_PATH)
 
 
 @app.after_request
@@ -99,6 +113,18 @@ def edge_page():
 app.view_functions['index'] = edge_page
 
 
+@app.get('/login')
+def legacy_login():
+    return redirect('/edge')
+
+
+@app.before_request
+def retire_login_asset():
+    if request.path in ('/static/security_login.html', '/static/public_monitor.html'):
+        return redirect('/edge')
+
+
+
 def control_response(result):
     return jsonify(result), (200 if result.get('success', True) else
                              409 if result.get('code') in ('recording_active', 'restart_required') else 400)
@@ -118,11 +144,14 @@ def edge_apply():
 
 @app.route('/api/edge/template-frame', methods=['GET'])
 def edge_template_frame():
+    product_id = request.args.get('product_id', type=int)
+    if product_id is None:
+        return jsonify({'error': '請先建立或選擇產品'}), 400
     with EDGE.lock:
         if not EDGE.status()['frame_fresh'] or EDGE.latest_raw is None:
             return jsonify({'error': '相機尚未就緒，請先回即時檢測啟動相機'}), 409
         frame = EDGE.latest_raw.copy()
-    product = base._load_product_dict(request.args.get('product_id', type=int))
+    product = base._load_product_dict(product_id)
     if not product:
         return jsonify({'error': '請先建立或選擇產品'}), 400
     return jsonify({'image_b64': base.cv2_to_b64(base._prepare_frame(frame, product))})
@@ -157,7 +186,77 @@ def edge_restart():
 
 @app.route('/api/edge/status', methods=['GET'])
 def edge_status():
-    return jsonify(EDGE.status())
+    d=EDGE.status()
+    if request.args.get('compact')=='1':
+        d.pop('results',None)
+        d['rules']=[{k:r.get(k) for k in ('id','pass','hard_reject')} if not r.get('routing') else
+                    {'group_type':'routing','routing':compact_route(r['routing'])} for r in d['rules']]
+        if d.get('sop') and d['sop'].get('routing'):
+            d['sop']=dict(d['sop'],routing=compact_route(d['sop']['routing']))
+        d['score_version']=EDGE.score_review.version
+    return jsonify(d)
+
+
+def compact_route(route):
+    return {k:v for k,v in route.items() if k not in ('observations','analysis_observations','switch_observation')}
+
+
+_health_lock = threading.Lock()
+_health_last = None
+_health_snapshot = {}
+_health_time = -1e9
+
+def _system_health():
+    global _health_last, _health_snapshot, _health_time
+    with _health_lock:
+        now = time.monotonic()
+        if now-_health_time < 2:
+            return _health_snapshot
+        data = {}
+        try:
+            fields = [int(v) for v in Path('/proc/stat').read_text().splitlines()[0].split()[1:9]]
+            total,idle = sum(fields),fields[3]+fields[4]
+            if _health_last and total>_health_last[0]:
+                data['cpu_pct']=round(max(0,min(100,100*(1-(idle-_health_last[1])/(total-_health_last[0])))),1)
+            _health_last=(total,idle)
+        except (OSError,IndexError,ValueError):
+            pass
+        try:
+            mem={l.split(':')[0]:int(l.split()[1]) for l in Path('/proc/meminfo').read_text().splitlines() if l.startswith(('MemTotal:', 'MemAvailable:'))}
+            data['available_mb']=mem['MemAvailable']//1024
+            data['total_mb']=mem['MemTotal']//1024
+        except (OSError,ValueError,KeyError,IndexError):
+            pass
+        sensors=[]
+        for zone in Path('/sys/class/thermal').glob('thermal_zone*'):
+            try:
+                name=(zone/'type').read_text().strip()
+                value=int((zone/'temp').read_text())
+                if -40000<=value<=160000:
+                    sensors.append((value/1000,name))
+            except (ValueError,OSError):
+                continue
+        if sensors:
+            data['temp_c'],data['sensor']=max(sensors)
+        _health_snapshot=data
+        _health_time=now
+        return data
+
+@app.get('/api/edge/health')
+def edge_health():
+    data=dict(_system_health())
+    with EDGE.lock:
+        data.update(last_ms=EDGE.last_inspection_ms,peak_ms=EDGE.peak_inspection_ms,
+                    source_fps=round(EDGE.source_fps,1) if EDGE.status_text=='LIVE' else None,
+                    infer_fps=round(EDGE.infer_actual_fps,1) if EDGE.status_text=='LIVE' and EDGE.last_infer_at and time.time()-EDGE.last_infer_at<3 else None)
+    return jsonify(data)
+
+@app.get('/api/edge/scores')
+def score_review():
+    result=EDGE.score_review.read(request.args)
+    response=jsonify(result)
+    response.headers['Cache-Control']='no-store'
+    return response
 
 
 @app.route('/api/edge/frame.jpg', methods=['GET'])
@@ -173,12 +272,19 @@ def edge_frame():
 def edge_mjpeg():
     mode = request.args.get('mode', 'result')
 
+    # Throttle only HTTP delivery, never the camera, trigger or recorder clock.
+    fps = min(60, max(1, request.args.get('fps', default=10, type=int)))
     def generate():
         seq = -1
+        due = 0
         while True:
+            delay=due-time.monotonic()
+            if delay>0:
+                time.sleep(delay)
             seq, data = EDGE.wait_jpeg(seq, mode=mode, timeout=2.0)
             if not data:
                 continue
+            due=time.monotonic()+1.0/fps
             yield (
                 b'--frame\r\nContent-Type: image/jpeg\r\n'
                 b'Cache-Control: no-store\r\n\r\n' + data + b'\r\n'
@@ -189,6 +295,13 @@ def edge_mjpeg():
         mimetype='multipart/x-mixed-replace; boundary=frame',
         headers={'Cache-Control': 'no-cache, no-store', 'X-Accel-Buffering': 'no'},
     )
+
+
+@app.route('/api/edge/display.jpg', methods=['GET'])
+def display_image():
+    data = EDGE.display_jpeg(request.args.get('key'))
+    return Response(data, status=200 if data else 404, mimetype='image/jpeg',
+                    headers={'Cache-Control': 'no-store'})
 
 
 @app.route('/api/edge/snapshot', methods=['POST'])
@@ -213,9 +326,21 @@ def edge_media():
     return jsonify(EDGE.list_media())
 
 
+def archive_delete_guard(rel):
+    try:
+        if ARCHIVE.deletion_blocked(EDGE.resolve_media(rel)):
+            return jsonify(success=False, error='尚未完成歸檔，請先恢復連線並完成傳送', code='archive_pending'), 409
+    except (ValueError, OSError):
+        pass
+    return None
+
+
 @app.route('/api/edge/media/delete', methods=['POST'])
 def edge_media_delete():
     data = request.get_json(silent=True) or {}
+    blocked = archive_delete_guard(data.get('path', ''))
+    if blocked:
+        return blocked
     result = EDGE.delete_media(data.get('path', ''))
     if result.get('success'):
         return jsonify(result)
@@ -229,6 +354,9 @@ def edge_media_file(rel):
     if request.method == 'DELETE':
         # Backward-compatible route. New UI uses POST /media/delete to avoid
         # proxy/path-encoding ambiguity and mirrors smartcam_webserver behavior.
+        blocked = archive_delete_guard(rel)
+        if blocked:
+            return blocked
         result = EDGE.delete_media(rel)
         if result.get('success'):
             return jsonify(result)
@@ -253,6 +381,15 @@ def edge_media_file(rel):
     )
 
 
+@app.route('/api/edge/sop/start', methods=['POST'])
+def edge_feature_start():
+    cycle = EDGE.trigger_io
+    if not (cycle and cycle.mode=='feature' and EDGE.status()['frame_fresh']
+            and not EDGE.definition_pending and cycle.request('start')):
+        return jsonify(success=False,error='目前無法啟動'),409
+    return jsonify(success=True)
+
+
 @app.route('/api/edge/sop/reset', methods=['POST'])
 def edge_sop_reset():
     if not EDGE.status()['inference_ready'] or not EDGE.engine:
@@ -275,6 +412,7 @@ def edge_sop_ack():
 
 
 def _shutdown():
+    ARCHIVE.close()
     try:
         EDGE.stop(force=True)
     except Exception:
@@ -355,6 +493,8 @@ def main():
     if args.tls is not None:
         tls_enabled = args.tls
 
+    if os.environ.get('VISIONEDGE_TLS_PROXY') == '1' and host != '127.0.0.1':
+        raise SystemExit('TLS proxy mode requires --host 127.0.0.1')
     try:
         tls_context = _build_tls_context(tls_enabled, cfg)
         _assert_port_available(host, port)
@@ -363,7 +503,10 @@ def main():
         raise SystemExit(2)
 
     # Camera auto-start happens only after TLS + port preflight succeeds.
-    if EDGE.cfg.auto_start:
+    camera_auto_start = _env_bool('VISIONEDGE_CAMERA_AUTO_START')
+    if camera_auto_start is None:
+        camera_auto_start = EDGE.cfg.auto_start
+    if camera_auto_start:
         result = EDGE.start()
         if not result.get('success'):
             print(f"[VisionEdge] camera auto-start failed: {result.get('error', 'unknown error')}")
@@ -391,7 +534,7 @@ def main():
     except Exception:
         app.run(host=host, port=port, debug=False, use_reloader=False, threaded=True)
         return
-    serve(app, host=host, port=port, threads=max(4, threads), channel_timeout=120)
+    serve(app, host=host, port=port, threads=max(4, threads), channel_timeout=120, clear_untrusted_proxy_headers=False if os.environ.get("VISIONEDGE_TLS_PROXY")=="1" else True)
 
 
 if __name__ == '__main__':

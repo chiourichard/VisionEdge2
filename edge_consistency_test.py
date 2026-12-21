@@ -75,11 +75,25 @@ def main():
             wait(lambda:rt.status()['definition_pending'])
             assert not rt.status()['inference_ready']
             assert not rt.snapshot('result')['success']
+            camera_before=rt.backend;thread_before=rt.thread
             applied=client.post('/api/edge/apply',json={'product_id':pid})
             assert applied.status_code==200,applied.json
             wait(lambda:rt.status()['inference_ready'])
             assert rt.engine.steps_cfg[0]['name']=='New definition'
             assert not rt.definition_pending
+            assert rt.backend is camera_before and rt.thread is thread_before,'Flow apply must not restart camera'
+            switched=client.post('/api/edge/apply',json={'product_id':other})
+            assert switched.status_code==200,switched.json
+            assert rt.cfg.product_id==other and rt.backend is camera_before and rt.thread is thread_before,'Product switch must not restart camera'
+            original_prepare=rt._prepare_inference
+            def broken_definition():raise RuntimeError('test invalid definition')
+            rt._prepare_inference=broken_definition
+            failed=client.post('/api/edge/apply',json={'product_id':pid})
+            assert failed.status_code==400 and 'test invalid definition' in failed.json['error']
+            assert rt.backend is camera_before and rt.thread is thread_before and rt.thread.is_alive()
+            assert rt.definition_pending and not rt.status()['inference_ready']
+            rt._prepare_inference=original_prepare
+            assert client.post('/api/edge/apply',json={'product_id':pid}).status_code==200
             assert rt.stop()['success']
             assert not rt.status()['has_raw'] and not rt.snapshot('raw')['success']
             assert client.get(f'/api/edge/template-frame?product_id={pid}').status_code==409

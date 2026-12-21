@@ -53,12 +53,44 @@ button,select,input{font:inherit}button{cursor:pointer}button:disabled{cursor:no
 .languagePicker option{background:var(--panel);color:var(--text)}
 
 @media(max-width:500px){.topbar>.chip{display:none}.mediaTable th,.mediaTable td{padding:8px}.mediaName{max-width:125px}.mini{padding:6px}.viewerTools{flex-wrap:wrap}}
+.flow-focus{padding:14px 15px;margin:3px 0 15px;border:1px solid #8a6a26;border-radius:10px;background:#222517}.flow-focus small{display:block;color:#e8c96f;font-size:10px;font-weight:800;letter-spacing:.04em}.flow-focus h3{margin:5px 0 7px;font-size:18px}.flow-focus p{margin:0;color:#c9d4e2;font-size:11px}.flow-route{margin:2px 0 11px;color:#a9bacf;font-size:11px;overflow-wrap:anywhere}.flow-progress{height:5px;margin:0 0 14px;background:#26364c;border-radius:5px;overflow:hidden}.flow-progress i{display:block;height:100%;background:#37b79f;border-radius:inherit}.flow-next-title{margin:0 0 3px;color:#9eafc5;font-size:11px}.flow-next{border-bottom:1px solid #24344a;padding:7px 0;font-size:12px}.flow-next span{float:right;color:#8d9fb7;font-size:10px}.flow-completed{margin-top:13px;border:1px solid #31445e;border-radius:7px}.flow-completed summary{padding:9px 11px;color:#c6d2e2;font-size:11px;cursor:pointer}.flow-completed summary::marker{color:#6ed3c1}.flow-completed .flow-row{padding:0 8px}.flow-full{margin-top:13px;border-top:1px solid #293b53;padding-top:9px}.flow-full summary{color:#76d2c2;font-size:11px;cursor:pointer}.flow-full .flow-row{margin-top:4px}.flow-focus.done-focus{border-color:#28775a;background:#142a28}.flow-focus.alarm-focus{border-color:#8c3344;background:#321c24}
 </style>
 <link rel="stylesheet" href="/static/apple.css?v=2.4.8">
-<link rel="stylesheet" href="/static/primary_nav.css?v=2.4.8"><link rel="stylesheet" href="/static/live_detail.css?v=2.4.12"></head>
+<link rel="stylesheet" href="/static/primary_nav.css?v=2.4.8"><link rel="stylesheet" href="/static/live_detail.css?v=correction1"><style>
+.settingsWorkspace{max-width:1080px;margin-inline:auto}
+.settingsWorkspace h1{margin:0 0 14px;font-size:clamp(22px,3vw,30px)}
+.settingsNav{display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--line);margin-bottom:16px}
+.settingsNav a{padding:9px 12px;color:inherit;text-decoration:none;border-bottom:2px solid transparent}
+.settingsNav a[aria-current]{border-color:#0071e3;color:#0071e3;font-weight:700}
+.settingsWorkspace .settingsFooter{position:static}
+.settingsWorkspace fieldset{border:1px solid var(--line);border-radius:10px;margin:0 0 14px;padding:12px;min-width:0}
+.zlanReadout{display:grid;gap:5px;margin-bottom:16px;font-size:13px;overflow-wrap:anywhere}
+.zlanReadout p{margin:0}
+.operator-page-title{font-size:clamp(22px,3vw,30px);margin:0 0 14px}
+.operator-diagnostics{margin-top:14px}
+.operator-diagnostics summary,.label-scores summary{cursor:pointer}
+#pageHistory [aria-pressed="true"]{border-color:#0071e3;color:#0071e3;font-weight:700}
+
+</style><style>#resultMenu{width:min(360px,96vw)}#resultMenu label,#resultMenu>div{flex-wrap:wrap}#resultMenu select{width:auto;max-width:100%}#largeResult strong{white-space:normal;overflow-wrap:anywhere;max-width:100%}</style><style>
+#liveSweep,#resultFrame,#decisionStill,#decisionBadge{position:absolute;pointer-events:none}
+#liveSweep{inset:0;z-index:1;animation:veSweep 1.6s linear infinite!important}
+#liveSweep:after{content:"";position:absolute;bottom:0;width:100%;left:0;height:26px;background:linear-gradient(transparent,#00efce55);border-bottom:4px solid #35ffe4;box-shadow:0 2px 3px #003734}
+.live-expanded #liveSweep:after{border-width:6px}
+@keyframes veSweep{from{transform:translateY(-100%)}to{transform:translateY(0)}}
+#decisionStill{inset:0;z-index:1;background:#101619}
+#resultFrame{inset:0;border:6px solid var(--decision);z-index:2}
+#decisionBadge{bottom:12px;left:12px;z-index:3;background:var(--decision);color:white;border:2px solid white;padding:.32em .6em;border-radius:8px;font:bold clamp(16px,2vw,32px)/1.25 system-ui;max-width:90%;overflow-wrap:anywhere}
+#decisionBadge button{pointer-events:auto;font:inherit;font-size:.72em;margin-left:10px;color:#123;background:white;border:0;border-radius:5px;padding:5px 10px;cursor:pointer}
+#viewer [hidden],#liveCycleStatus[hidden]{display:none!important}
+#resultMenu input[type=number]{width:80px;height:auto;padding:5px;margin-left:auto}
+#resultMenu{z-index:1000}
+#flow .flow-focus h3,#flow .flow-focus p{color:white!important;overflow-wrap:anywhere}
+#alarm,.flow-sub{overflow-wrap:anywhere}
+#decisionBadge{max-height:45%;overflow:auto}
+</style></head>
 <body>
 <header class="topbar">
-  <div class="brand">VisionEdge <small>產線視覺檢測</small></div>
+  <div class="brand">VisionEdge <small>視覺檢測</small></div>
 
   <span class="grow"></span>
   <span class="chip"><span id="topCameraDot" class="dot"></span>相機 <strong id="topCamera">STOPPED</strong></span>
@@ -74,16 +106,18 @@ button,select,input{font:inherit}button{cursor:pointer}button:disabled{cursor:no
   </nav></div>
 
 <main class="wrap">
+<div id="archiveNotice" hidden role="status" style="padding:12px;margin-bottom:12px;border:1px solid var(--amber);border-radius:9px"></div>
   <div id="runtimeNotice" role="alert" style="display:none;padding:12px;margin-bottom:12px;border:1px solid var(--amber);border-radius:9px"></div>
   <div id="setupGuide" class="settingsIntro" style="display:none">尚未建立檢測產品。<a class="navbtn" href="./template-studio">建立產品與樣板 →</a></div>
   <div id="pendingDefinition" class="settingsIntro" style="display:none">產品設定已更新，檢測已暫停。<button class="action primary" id="applyDefinitionBtn" onclick="applyDefinition()">套用並重新檢測</button></div>
   <section id="pageLive" class="page active">
-    <div class="page-heading"><div class="eyebrow">VISIONEDGE / WORKSPACE</div><h1>產線檢測</h1><p>確認相機畫面，開始本次檢測。</p></div>
+    <h1 class="operator-page-title">即時檢測</h1>
     <div class="layout">
       <section class="card camera-card">
         <div class="cardhead">
           <h2>相機畫面</h2>
           <span id="modeChip" class="chip">Camera only</span>
+          <span id="verdict" class="compact-verdict idle" role="status" aria-live="polite" data-i18n-skip>WAIT</span>
           <span class="grow"></span>
           <div class="viewerTools">
             <span class="toolLabel">顯示內容</span>
@@ -92,22 +126,38 @@ button,select,input{font:inherit}button{cursor:pointer}button:disabled{cursor:no
               <button id="viewResult" class="on" onclick="setView('result')">檢測結果</button>
             </div>
           </div>
+          <button type="button" class="action" id="resultOptions" aria-expanded="false" aria-controls="resultMenu">結果顯示 ▾</button>
+          <div id="resultMenu" hidden role="group" aria-label="結果顯示設定">
+            <label><input type="checkbox" id="showFrame"> 顯示結果外框</label>
+            <label><input type="checkbox" id="showStill"> 保留判定影像</label>
+            <label>PASS 停留秒數<input type="number" id="passSec" min="0" max="120" step="0.1" value="1"></label>
+            <label>FAIL 停留秒數<input type="number" id="failSec" min="0" max="120" step="0.1" value="30"></label>
+            <small>0 秒不保留。下一輪開始立即更新，連續檢測維持即時影像。</small>
+            <strong>放大畫面</strong>
+            <label>顯示方式<select id="resultMode"><option value="float">浮動結果卡片</option><option value="top">頂部狀態列</option><option value="hide">隱藏</option></select></label>
+            <label>顯示大小<select id="resultSize"><option value="18">標準</option><option value="36">大</option><option value="64">特大</option><option value="96">超大</option></select></label>
+            <label><input type="checkbox" id="resultName"> 顯示目前檢查名稱</label>
+            <label><input type="checkbox" id="resultCount"> 顯示檢測進度</label>
+            <small id="resultHint"></small>
+            <div><button class="action" id="resultReset">重設位置</button> <button class="action" id="resultDefault">恢復預設值</button></div>
+          </div>
+          <div id="largeResult" hidden data-i18n-skip><strong role="status"></strong><span></span></div>
           <button class="action" id="expandLive" onclick="toggleLiveExpanded()">放大畫面</button>
-          <span id="verdict" class="state idle">WAIT</span>
+          <span id="liveBadge" class="camera-status">STOPPED</span>
         </div>
 
+        <div class="settingsBody" id="liveCycleStatus" hidden>
+          <div id="cycleWaitState" role="status" hidden></div>
+          <div id="liveZlanState"></div>
+        </div>
         <div id="viewer" class="viewer empty">
+          <div id="liveSweep" hidden aria-hidden="true"></div><img id="decisionStill" hidden alt="">
+          <div id="resultFrame" hidden></div>
+          <div id="decisionBadge" hidden data-i18n-skip><span></span><button id="resumeLive" type="button"></button></div>
           <img id="live" alt="VisionEdge live view">
           <div class="emptyText"><b>相機尚未啟動</b><br>按下「啟動相機」，開始檢測。</div>
-          <div class="overlay"><span id="liveBadge" class="badge">STOPPED</span></div>
-          <div class="overlay right"><span id="recBadge" class="badge rec" style="display:none">● REC <span id="recTimer">00:00</span></span></div>
-        </div>
 
-        <section class="label-scores"><div class="score-heading"><b>Label 即時比對</b><button class="action" onclick="inspectionNavigate('/template-studio')">調整 Label 門檻</button></div><p class="subtle">長條為目前分數，直線為設定門檻；NG 樣板命中代表異常。</p><div id="labelScores" aria-label="Label 即時比對"></div></section>
-        <div class="metrics">
-          <div class="metric"><span>影像更新率</span><strong id="srcFps">0.0</strong></div>
-          <div class="metric"><span>檢測更新率</span><strong id="inferFps">—</strong></div>
-          <div class="metric"><span>運作時間</span><strong id="uptime">0:00</strong></div>
+          <div class="overlay right"><span id="recBadge" class="badge rec" style="display:none">● REC <span id="recTimer">00:00</span></span></div>
         </div>
 
         <div class="controlPanel">
@@ -130,14 +180,29 @@ button,select,input{font:inherit}button{cursor:pointer}button:disabled{cursor:no
             <div id="recordPath" class="recInfo">Not recording.</div>
           </div>
         </div>
+        <div class="metrics">
+          <div class="metric"><span>影像更新率</span><strong id="srcFps">0.0</strong></div>
+          <div class="metric"><span>檢測更新率</span><strong id="inferFps">—</strong></div>
+          <div class="metric"><span>運作時間</span><strong id="uptime">0:00</strong></div>
+        </div>
+
+        <details class="label-scores" id="scoreReview"><summary>檢測分數與分析</summary><div class="score-heading"><button class="action" onclick="inspectionNavigate('/template-studio')">調整 Label 門檻</button></div><div id="srTabs" hidden><button type="button" id="srAppearance">外觀辨識</button><button type="button" id="srChecks">步驟檢查</button></div><div id="scoreTools">
+<select id="srRound" aria-label="Round"></select><input id="srSearch" type="search" placeholder="步驟編號、名稱或樣板" maxlength="120">
+<select id="srStep" aria-label="Step"></select><button title="◀ Step" id="srPrev" class="action">◀</button><button title="Step ▶" id="srNext" class="action">▶</button>
+<button class="action" id="srHold">保留此頁</button><button class="action" id="srFollow">跟隨目前步驟</button>
+</div><div id="srBranches" data-i18n-skip hidden></div><div id="srInfo" class="subtle" data-i18n-skip></div>
+<div id="srFilter"><select id="srRole" aria-label="Filter"><option value="">全部</option><option>OK</option><option>NG</option><option value="near">接近門檻</option><option value="bad">異常</option></select>
+<select id="srAppearanceRole" hidden aria-label="Appearance filter"><option value="">全部</option><option value="hit">符合</option><option value="miss">未符合</option><option value="near">接近門檻</option><option value="error">比對異常</option></select>
+<label>提醒範圍 <input id="srMargin" type="number" min="0" max="1" step="0.001" value="0.020"></label><b>分數／門檻　餘裕</b></div>
+<p class="subtle" id="srRouteHint" hidden>外觀餘裕為分數減門檻。未命中不代表產品 NG。</p><p class="subtle" id="srStepHint">餘裕：OK 為分數減門檻，NG 為門檻減分數。黃色只提醒，不改變判定。</p><div id="labelScores" aria-label="Label 即時比對"></div></details>
       </section>
 
       <aside>
-        <section id="packagingCard" class="card inspection-card" hidden><div class="cardhead"><h2>自動包裝</h2><span class="grow"></span><span class="subtle">影像觸發</span></div><div class="card-body">
+        <section id="packagingCard" class="card inspection-card" hidden><div class="cardhead"><h2>自動檢測循環</h2><span class="grow"></span></div><div class="card-body">
           <div id="packState" class="pack-state" role="status"></div><div id="packNext" class="pack-note"></div>
           <div id="packSignals" class="pack-signals"></div><div id="packCycleId" class="subtle" data-i18n-skip></div>
           <button id="packAck" class="action" onclick="packAction('ack')" hidden>已排除問題，繼續檢測</button>
-          <details><summary class="subtle">異常處理</summary><p class="pack-note">中止不會記為合格；清空工作區後才能重新開始。</p><button class="action danger" id="packCancel" onclick="packAction('cancel')">中止此箱</button></details>
+          <details><summary class="subtle">異常處理</summary><p class="pack-note">中止不會記為合格；清空檢測區後才能重新開始。</p><button class="action danger" id="packCancel" onclick="packAction('cancel')">中止本輪</button></details>
         </div></section>
         <section id="manualInspectionCard" class="card inspection-card">
           <div class="cardhead"><h2>拍照判定</h2><span class="grow"></span><span class="subtle">單張檢測</span></div>
@@ -150,32 +215,36 @@ button,select,input{font:inherit}button{cursor:pointer}button:disabled{cursor:no
             <details><summary class="subtle">掃碼選項</summary><label style="display:block;padding-top:12px;font-size:13px"><input type="checkbox" id="inspectionRequireSN" onchange="inspectionAction('preferences')"> 每件產品必須先輸入序號</label></details>
           </div>
         </section>
-        <section class="card">
-          <div class="cardhead"><h2>設備狀態</h2><span class="grow"></span><span id="lastUpdate" class="subtle">--</span></div>
+        <section class="card" style="margin-top:14px">
+          <div class="cardhead"><h2>檢測步驟</h2><span class="grow"></span><span id="flowCount" class="chip">0 / 0</span><span id="flowPct" class="chip">0%</span></div>
+          <div id="alarm" class="alarmbox"></div>
+          <div id="flow" class="flow"><div class="subtle">尚未啟用流程檢測。請選擇產品、建立步驟並套用；相機仍可單獨預覽。</div></div>
+          <div class="sopActions"><button class="action primary" id="featureStart" hidden onclick="sop('start')">開始檢測</button><button id="sopReset" class="action" onclick="sop('reset')" disabled>重新檢測</button><button id="sopFinish" class="action" onclick="sop('finish')" disabled>結束本次檢測</button><button id="sopAck" class="action" onclick="sop('ack')" disabled>確認警報</button></div>
+        </section>
+        <details class="card operator-diagnostics">
+          <summary class="cardhead">設備狀態與診斷 <span id="lastUpdate" class="subtle">--</span></summary>
           <div class="statusList">
             <div class="statusRow"><span class="statusName">相機</span><span id="cameraStatusText" class="statusValue">Stopped</span><span id="cameraState" class="state idle">STOPPED</span></div>
             <div class="statusRow"><span class="statusName">錄影</span><span id="recordStatusText" class="statusValue">Idle</span><span id="recordState" class="state idle">IDLE</span></div>
             <div class="statusRow"><span class="statusName">檢測</span><span id="inferStatusText" class="statusValue">Camera only</span><span id="inferState" class="state idle">OFF</span></div>
             <div class="statusRow"><span class="statusName">儲存空間</span><span id="storageStatusText" class="statusValue">Checking…</span><span id="storageState" class="state idle">--</span></div><div id="recordingDetails" class="subtle" style="overflow-wrap:anywhere"></div>
           </div>
-        </section>
+        </details>
 
-        <section class="card" style="margin-top:14px">
-          <div class="cardhead"><h2>檢測步驟</h2><span class="grow"></span><span id="flowCount" class="chip">0 / 0</span><span id="flowPct" class="chip">0%</span></div>
-          <div id="alarm" class="alarmbox"></div>
-          <div id="flow" class="flow"><div class="subtle">尚未啟用流程檢測。請選擇產品、建立步驟並套用；相機仍可單獨預覽。</div></div>
-          <div class="sopActions"><button id="sopReset" class="action" onclick="sop('reset')" disabled>重新檢測</button><button id="sopFinish" class="action" onclick="sop('finish')" disabled>結束本次檢測</button><button id="sopAck" class="action" onclick="sop('ack')" disabled>確認警報</button></div>
-        </section>
       </aside>
     </div>
   </section>
 
   <section id="pageHistory" class="page">
-    <section class="card" style="margin-bottom:24px"><div class="cardhead"><h2>自動包裝紀錄</h2><span class="grow"></span><button class="action" onclick="loadPackHistory(true)">重新整理</button></div>
+    <h1 class="operator-page-title">檢測履歷</h1>
+    <div class="mediaToolbar" role="group" aria-label="紀錄類型">
+      <button type="button" class="action" id="singleHistoryBtn" aria-pressed="true" onclick="showHistoryKind('single')">單張判定</button>
+      <button type="button" class="action" id="cycleHistoryBtn" aria-pressed="false" onclick="showHistoryKind('cycle')">自動循環</button>
+    </div>
+    <section class="card" id="cycleHistoryPanel" hidden><div class="cardhead"><h2>自動循環紀錄</h2><span class="grow"></span><button class="action" onclick="loadPackHistory(true)">重新整理</button></div>
     <div class="mediaScroll"><table class="mediaTable"><thead><tr><th>開始時間</th><th>產品 / 箱號</th><th>結果</th><th>紀錄</th></tr></thead><tbody id="packHistoryBody"></tbody></table></div>
     <div class="mediaToolbar"><button class="action" id="packPrev" onclick="packOffset=Math.max(0,packOffset-30);loadPackHistory()">上一頁</button><span class="subtle" id="packPage"></span><button class="action" id="packNextPage" onclick="packOffset+=30;loadPackHistory()">下一頁</button></div><div id="packEvents" class="pack-events" hidden></div></section>
-    <div class="page-heading"><div class="eyebrow">INSPECTION HISTORY</div><h1>每次判定，都有依據。</h1><p>保留每次拍照的原圖、結果與規則分數，重拍也不覆蓋紀錄。</p></div>
-    <section class="card"><div class="mediaToolbar"><input id="historySearch" class="inspection-input" style="max-width:300px" aria-label="搜尋序號" placeholder="搜尋序號或紀錄編號" onkeydown="if(event.key==='Enter')loadHistory(true)"><button class="action" onclick="loadHistory(true)">搜尋 / 重新整理</button></div>
+    <section class="card" id="singleHistoryPanel"><div class="mediaToolbar"><input id="historySearch" class="inspection-input" style="max-width:300px" aria-label="搜尋序號" placeholder="搜尋序號或紀錄編號" onkeydown="if(event.key==='Enter')loadHistory(true)"><button class="action" onclick="loadHistory(true)">搜尋 / 重新整理</button></div>
     <div class="mediaScroll"><table class="mediaTable"><thead><tr><th>檢測時間</th><th>產品序號</th><th>判定</th><th>檢測證據</th></tr></thead><tbody id="historyBody"></tbody></table></div>
     <div class="mediaToolbar"><button id="historyPrev" class="action" onclick="historyOffset=Math.max(0,historyOffset-30);loadHistory()">上一頁</button><span id="historyPage" class="subtle"></span><button id="historyNext" class="action" onclick="historyOffset+=30;loadHistory()">下一頁</button></div></section>
   </section>
@@ -183,25 +252,40 @@ button,select,input{font:inherit}button{cursor:pointer}button:disabled{cursor:no
     <section class="card">
       <div class="cardhead"><h2>照片與錄影</h2><span class="grow"></span><span id="mediaStorage" class="subtle">Storage --</span><span id="mediaSummary" class="subtle">0 files</span><button class="mini" onclick="loadMedia(true)">重新整理</button></div>
       <div class="mediaToolbar"><input id="mediaSearch" aria-label="搜尋檔名" placeholder="搜尋檔名或日期" oninput="mediaPage=0;renderMedia()" style="max-width:220px;padding:8px;border-radius:8px">
-        <div class="tabs"><button id="tabAll" class="on" onclick="setMediaTab('all')">全部</button><button id="tabRecordings" onclick="setMediaTab('recording')">錄影</button><button id="tabPhotos" onclick="setMediaTab('photo')">照片</button></div>
-        <span class="mediaCount">錄影停止並儲存完成後，即可開啟、下載或刪除。</span>
+        <div class="tabs"><button id="tabAll" class="on" aria-pressed="true" onclick="setMediaTab('all')">全部</button><button id="tabRecordings" aria-pressed="false" onclick="setMediaTab('recording')">錄影</button><button id="tabPhotos" aria-pressed="false" onclick="setMediaTab('photo')">照片</button></div>
+        <button class="action" id="clearMediaFilter" onclick="document.getElementById('mediaSearch').value='';setMediaTab('all')" hidden>清除篩選</button>
       </div>
       <div class="mediaScroll">
         <table class="mediaTable">
           <thead><tr><th>類型</th><th>檔案名稱</th><th>時間</th><th>大小</th><th style="text-align:right">操作</th></tr></thead>
-          <tbody id="mediaBody"><tr><td colspan="5" class="emptyMedia">No local media.</td></tr></tbody>
+          <tbody id="mediaBody"><tr><td colspan="5" class="emptyMedia">目前沒有照片或錄影。</td></tr></tbody>
         </table>
       </div><div class="mediaToolbar"><button class="mini" id="mediaPrev" onclick="mediaPage--;renderMedia()">上一頁</button><span id="mediaPageInfo"></span><button class="mini" id="mediaNext" onclick="mediaPage++;renderMedia()">下一頁</button></div>
     </section>
   </section>
 
   <section id="pageSettings" class="page">
-    <div class="settingsIntro">
-      <div>⚙️</div>
-      <div><strong>設備設定</strong><p>平常操作請使用「即時檢測」。變更設定後按「套用設定」，運作中的相機會重新啟動。</p></div>
-    </div>
+    <div class="settingsWorkspace">
+      <h1>設備設定</h1>
+      <nav class="settingsNav" aria-label="設定分類">
+        <a href="#cameraConfiguration" aria-current="location">相機與檢測<span id="cameraPending" hidden> · 未套用</span></a>
+        <a href="#archiveCard">遠端歸檔</a>
+        <a href="#ioStatusCard">外部設備</a>
+      </nav>
+      <div id="cameraConfiguration" data-settings-panel>
+        <p class="fieldNote">相機、檢測與本機錄影設定一起套用。套用會重新啟動運作中的相機。</p>
+        <div class="settingsGrid">
+      <section class="card settingsCard">
+        <div class="cardhead"><h2>產品與檢測</h2><span class="grow"></span><span class="subtle">檢測設定</span></div>
+        <div class="settingsBody">
+          <div class="settingsSectionHint">選擇要檢測的產品；尚無產品請到「流程設定」建立。</div>
+          <div class="fieldGrid">
+            <div class="field" style="grid-column:1/-1"><label for="product">檢測產品</label><select id="product" onchange="updateAiFields();markSettingsDirty()"><option value="0">不選產品，僅相機預覽</option></select></div>
+            <div class="field"><label for="infer_fps">檢測速度</label><select id="infer_fps"><option value="2">省資源 · 每秒 2 次</option><option value="5" selected>標準 · 每秒 5 次（建議）</option><option value="10">快速 · 每秒 10 次</option></select><div id="inferRateNote" class="fieldNote">每秒分析次數；即時檢測頁會顯示實際速度。</div></div>
+          </div>
+        </div>
+      </section>
 
-    <div class="settingsGrid">
       <section class="card settingsCard">
         <div class="cardhead"><h2>相機</h2><span class="grow"></span><span class="subtle">畫面設定</span></div>
         <div class="settingsBody">
@@ -214,17 +298,6 @@ button,select,input{font:inherit}button{cursor:pointer}button:disabled{cursor:no
           <div style="margin-top:12px" class="toggleLine">
             <div class="toggleCopy"><strong>鏡頭變形校正</strong><span>依設備鏡頭需求啟用，通常不需變更。</span></div>
             <label class="switch" aria-label="Lens distortion correction"><input type="checkbox" id="ldc"><span class="slider"></span></label>
-          </div>
-        </div>
-      </section>
-
-      <section class="card settingsCard">
-        <div class="cardhead"><h2>產品與檢測</h2><span class="grow"></span><span class="subtle">檢測設定</span></div>
-        <div class="settingsBody">
-          <div class="settingsSectionHint">選擇要檢測的產品；尚無產品請到「流程設定」建立。</div>
-          <div class="fieldGrid">
-            <div class="field" style="grid-column:1/-1"><label for="product">檢測產品</label><select id="product" onchange="updateAiFields();markSettingsDirty()"><option value="0">不選產品，僅相機預覽</option></select></div>
-            <div class="field"><label for="infer_fps">檢測速度</label><select id="infer_fps"><option value="2">省資源 · 每秒 2 次</option><option value="5" selected>標準 · 每秒 5 次（建議）</option><option value="10">快速 · 每秒 10 次</option></select><div id="inferRateNote" class="fieldNote">每秒分析次數；即時檢測頁會顯示實際速度。</div></div>
           </div>
         </div>
       </section>
@@ -263,15 +336,96 @@ button,select,input{font:inherit}button{cursor:pointer}button:disabled{cursor:no
       <span id="settingsStatus" class="hint">設定已儲存。</span>
       <span class="grow"></span>
       <button id="discardSettingsBtn" class="action" onclick="loadConfig(true)" disabled>放棄變更</button>
-      <button id="applySettingsBtn" class="action primary" onclick="applySettings()" disabled>套用設定</button>
+      <button id="applySettingsBtn" class="action primary" onclick="applySettings()" disabled>套用相機設定</button>
+    </div>
+      </div>
+      <div data-settings-panel hidden>
+<section class="card settingsCard devCard" id="archiveCard" aria-label="資料歸檔">
+ <div class="cardhead"><h2>資料歸檔</h2><span id="archive_status" role="status">讀取中…</span></div>
+ <div class="settingsBody">
+ <p class="settingsSectionHint">先存本機，再背景傳送至 HTTP 或 SMB。從首次啟用後新增的資料開始歸檔；暫停期間的資料會在恢復後補傳。原始資料保留，不會自動刪除。</p>
+ <div class="fieldGrid">
+ <div><label><input type="checkbox" id="archive_enabled"> 啟用背景歸檔</label></div>
+ <div class="field"><label for="archive_mode">歸檔方式</label><select id="archive_mode"><option value="http">HTTP / HTTPS 接收服務</option><option value="smb">SMB 共享資料夾</option></select></div>
+ <div class="field"><label for="archive_device">相機資料夾（每台相機使用不同名稱）</label><input id="archive_device" value="Camera_01" maxlength="64"></div>
+ <div><label><input type="checkbox" id="archive_evidence" checked> 檢測存證與檢測資訊</label><br><label><input type="checkbox" id="archive_photos" checked> 手動拍照</label><br><label><input type="checkbox" id="archive_recordings" checked> 已完成的錄影</label></div>
+ <fieldset>
+  <legend>單次檢測存證圖片</legend>
+  <label><input type="checkbox" id="archive_snapshot_pass" checked> PASS</label>
+  <label><input type="checkbox" id="archive_snapshot_fail" checked> FAIL</label>
+  <label><input type="checkbox" id="archive_snapshot_unknown" checked> UNKNOWN</label>
+  <p>控制新檢測的原圖與結果圖是否進入遠端歸檔。檢測資訊及本機存證依原流程保留。此設定適用於上方「檢測存證與檢測資訊」已啟用時。</p>
+ </fieldset>
+ </div>
+ <fieldset id="autoImages" style="min-width:0;margin:12px 0">
+  <legend>自動存圖（ZLAN／特徵觸發）</legend>
+  <div class="fieldGrid">
+   <div class="field"><label for="archive_auto_policy">依整輪結果存圖</label>
+   <select id="archive_auto_policy"><option value="off">不存圖</option><option value="pass">只存 PASS</option><option value="fail">只存 FAIL</option><option value="both">PASS 與 FAIL 都存</option><option value="sample">全部 FAIL 加抽樣 PASS</option></select></div>
+   <div id="autoSample" hidden><label for="archive_auto_every">每 N 次受檢 PASS 存一次（1–9999）</label><input type="number" id="archive_auto_every" min="1" max="9999" value="10"></div>
+   <div class="field"><label for="archive_auto_format">圖片內容</label><select id="archive_auto_format"><option value="both">原圖與結果圖</option><option value="raw">只存原圖</option><option value="result">只存結果圖</option></select></div>
+   <div><label><input type="checkbox" id="archive_auto_steps"> <span>加存各步完成畫面（預設只存結束畫面）</span></label><br>
+   <label><input type="checkbox" id="archive_auto_bypass"> <span>另存所有免檢 PASS</span></label></div>
+  </div>
+  <p class="fieldNote">需啟用遠端歸檔。自由模式只在送出結果時存圖。斷線時暫存於相機，傳送成功後清除。</p>
+ </fieldset>
+ <div id="archiveHttpFields" class="fieldGrid" style="margin-top:12px">
+ <div class="field"><label for="archive_http_url">接收服務網址</label><input id="archive_http_url" placeholder="https://archive.example.internal"><div class="fieldNote">請使用新版 pc_archive_server_v3.py；HTTPS 需有效且受相機信任的憑證。</div></div>
+ <div class="field" id="plainHttpNotice" hidden><label><input type="checkbox" id="archive_allow_plain_http"> <span>允許明文歸檔（僅限 HTTP）</span></label><div class="fieldNote">HTTP 會明文傳送影像和 Token，僅供受信任的隔離網路使用。</div></div>
+ <div class="field"><label for="archive_token">上傳 Token</label><input type="password" autocomplete="new-password" id="archive_token"></div>
+ </div>
+ <div id="archiveSmbFields" hidden style="margin-top:12px"><div class="fieldGrid">
+ <div class="field"><label for="archive_smb_share">共享路徑</label><input id="archive_smb_share" placeholder="//10.7.251.131/Rivian_CCD"><div class="fieldNote">共享下自動建立 VisionEdge_Archive 專用資料夾。</div></div>
+ <div class="field"><label for="archive_smb_version">SMB 版本</label><select id="archive_smb_version"><option>3.0</option><option>3.1.1</option><option>2.1</option></select></div>
+ <div class="field"><label for="archive_username">帳號</label><input id="archive_username" autocomplete="off" placeholder="sfis_user1"></div>
+ <div class="field"><label for="archive_domain">網域</label><input id="archive_domain" placeholder="vnsf"></div>
+ <div class="field"><label for="archive_password">密碼</label><input id="archive_password" type="password" autocomplete="new-password"></div>
+ </div><p class="fieldNote">Linux 相機由 IT 預先掛載加密 SMB；應用程式不需要 root。Windows 主機使用執行服務的 Windows 帳號連線權限，請先登入共享資料夾。</p></div>
+ <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button class="action primary" id="archive_save" type="button">儲存歸檔設定</button><button class="action" id="archive_test" type="button">儲存並測試寫入</button><button class="action" id="archive_retry" type="button">立即重試待傳資料</button></div>
+ <p id="archive_message" role="status"></p><p id="archive_testStatus" role="status"></p><pre id="archive_errors" style="white-space:pre-wrap;overflow-wrap:anywhere;color:var(--red)" role="status"></pre>
+ </div></section>
+      </div>
+      <div data-settings-panel hidden>
+<section class="card settingsCard devCard" id="ioStatusCard" aria-label="外部 I/O 狀態">
+<div class="cardhead"><h2>ZLAN</h2></div>
+<div class="settingsBody">
+  <div class="zlanReadout"><p id="ioLinkState" role="status">等待狀態</p>
+  <p id="ioInputs">DI1 — · DI2 — · DI3 —</p>
+  <p id="ioStartState">最近 Start：—</p>
+  <p id="ioOutputState">最近回傳：—</p></div>
+  <form id="zlanDeviceForm">
+    <fieldset><legend>連線</legend><div class="fieldGrid">
+      <div class="field"><label for="zlan_host">ZLAN IP／主機名稱</label><input id="zlan_host" name="host" required></div>
+      <div class="field"><label for="zlan_port">埠</label><input id="zlan_port" name="port" type="number" min="1" max="65535" required></div>
+      <div class="field"><label for="zlan_unit_id">站號</label><input id="zlan_unit_id" name="unit_id" type="number" min="1" max="247" required></div>
+    </div></fieldset>
+    <fieldset><legend>訊號與回傳</legend><div class="fieldGrid">
+      <div class="field"><label for="zlan_start_di">Start DI</label><input id="zlan_start_di" name="start_di" type="number" min="1" max="3" required></div>
+      <div class="field"><label for="zlan_pass_do">PASS DO</label><input id="zlan_pass_do" name="pass_do" type="number" min="1" max="4" required></div>
+      <div class="field"><label for="zlan_fail_do">FAIL DO</label><input id="zlan_fail_do" name="fail_do" type="number" min="1" max="4" required></div>
+      <div class="field"><label for="zlan_pulse_ms">脈衝毫秒</label><input id="zlan_pulse_ms" name="pulse_ms" type="number" min="50" max="2000" required></div>
+      <div class="field"><label for="zlan_fail_seconds">FAIL 脈衝秒數</label><input id="zlan_fail_seconds" name="fail_seconds" type="number" min="0" max="60" step="0.01" value="0" required><div class="fieldNote">0 沿用原脈衝。可設 0.05 至 60 秒，只延長 FAIL。輸出期間不接受新一輪 DI，短觸發可能遺漏。</div></div>
+      <label><input name="invert" type="checkbox"> DI 低電位有效</label>
+    </div></fieldset>
+    <p class="fieldNote">先停止相機，再儲存設備設定。測試連線會讀取 DI，套用流程後開始監看即時狀態。</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="action primary" type="submit">儲存 ZLAN 設定</button>
+      <button class="action" id="ioRefresh" type="button">測試連線／讀取 DI</button>
+      <a href="/flow-studio">前往規則／流程選擇開始與回傳</a>
+    </div>
+    <p id="ioDeviceMessage" role="status"></p>
+  </form>
+</div></section>
+      </div>
     </div>
   </section>
 </main>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<script src="/static/visionedge_i18n.js?v=oelinux-recording-20260929"></script>
-<script src="/static/live_detail.js?v=2.4.12"></script>
+<script src="/static/visionedge_i18n.js?v=auto1"></script>
+<script src="/static/score_review.js?v=reviewP0b"></script>
+<script src="/static/live_detail.js?v=correction1"></script>
 <script>
 const $=id=>document.getElementById(id), A='/api/edge';
 const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -284,11 +438,23 @@ function fmtDuration(sec){sec=Math.max(0,Math.floor(Number(sec)||0));const h=Mat
 function fsize(n){n=Number(n)||0;if(n<1024)return n+' B';if(n<1048576)return(n/1024).toFixed(1)+' KB';if(n<1073741824)return(n/1048576).toFixed(1)+' MB';return(n/1073741824).toFixed(2)+' GB'}
 function fmtGb(mb){if(mb===null||mb===undefined||Number.isNaN(Number(mb)))return'--';return (Number(mb)/1024).toFixed(Number(mb)>=10240?1:2).replace(/\.0$/,'')+' GB'}
 function mediaUrl(path,download=false){return `${A}/media/${String(path).split('/').map(encodeURIComponent).join('/')}${download?'?download=1':''}`}
-function switchPage(page){currentPage=page;for(const p of ['live','history','media','settings']){$('page'+p[0].toUpperCase()+p.slice(1)).classList.toggle('active',p===page);$('page'+p[0].toUpperCase()+p.slice(1)+'Btn').classList.toggle('on',p===page)}if(page==='media')loadMedia(false);if(page==='history'){loadHistory(true);loadPackHistory(true)}}
+let historyKind = 'single';
+function showHistoryKind(kind) {
+  historyKind = kind;
+  const cycle = kind === 'cycle';
+  $('cycleHistoryPanel').hidden = !cycle;
+  $('singleHistoryPanel').hidden = cycle;
+  $('cycleHistoryBtn').setAttribute('aria-pressed', String(cycle));
+  $('singleHistoryBtn').setAttribute('aria-pressed', String(!cycle));
+  if (cycle) loadPackHistory();
+  else loadHistory();
+}
+function switchPage(page){currentPage=page;for(const p of ['live','history','media','settings']){$('page'+p[0].toUpperCase()+p.slice(1)).classList.toggle('active',p===page);$('page'+p[0].toUpperCase()+p.slice(1)+'Btn').classList.toggle('on',p===page)}if(page==='media')loadMedia(false);if(page==='history')showHistoryKind(historyKind)}
 
 function setView(mode){if(mode==='result'&&Number(lastStatus.product_id||0)<=0){message('請先選擇檢測產品。','warn');return}viewMode=mode==='result'?'result':'raw';$('viewRaw').classList.toggle('on',viewMode==='raw');$('viewResult').classList.toggle('on',viewMode==='result');updateSnapshotLabel();reloadStream()}
 function updateSnapshotLabel(){$('snapshotBtn').textContent=effectiveLiveView()==='result'?'儲存結果畫面':'儲存畫面'}
-function reloadStream(){if(!lastStatus.running){$('live').removeAttribute('src');return}$('live').src=`${A}/live.mjpg?mode=${effectiveLiveView()}&t=${Date.now()}`}
+function browserPreviewRate(){try{return Number(localStorage.getItem('vePreviewFps'))||10}catch{return 10}}
+function reloadStream(){if(!lastStatus.running){$('live').removeAttribute('src');return}$('live').src=`${A}/live.mjpg?mode=${effectiveLiveView()==='result'?'monitor':'raw'}&fps=${browserPreviewRate()}&t=${Date.now()}`}
 
 async function toggleCamera(){if(cameraBusy)return;if(lastStatus.recording){message('請先停止錄影。','warn');return}cameraBusy=true;renderStatus(lastStatus);try{const running=!!lastStatus.running;message(running?'正在停止相機…':'正在啟動相機…');const d=await req(`${A}/${running?'stop':'start'}`,{method:'POST'});if(d.success===false)throw Error(d.error||'Camera action failed');if(!running)setTimeout(reloadStream,250);else $('live').removeAttribute('src');message(running?'相機已停止。':'相機啟動中…','ok');await pollOnce()}catch(e){message(e.message,'err')}finally{cameraBusy=false;renderStatus(lastStatus)}}
 async function snapshotCurrent(){return snapshot(effectiveLiveView())}
@@ -306,15 +472,14 @@ function renderStatus(d={}){
   $('topCamera').textContent=label;$('topCameraDot').className='dot '+(hasFrame?'live':'warn');
   $('topRec').textContent=recording?'錄影中':'未錄影';$('topRecDot').className='dot '+(recording?'rec':'');$('topAI').textContent=aiLabel;
   $('modeChip').toggleAttribute('data-i18n-skip',configured);$('modeChip').textContent=configured?product:'僅相機預覽';
-  $('verdict').textContent=ready?({COMPLETE:'完成',ALARM:'異常',PASS:'合格',RUNNING:'檢測中'}[d.verdict]||'檢測中'):aiLabel;
-  $('verdict').className='state '+(ready?stateClass(d.verdict):'idle');
+  renderCompactVerdict(d);
   $('srcFps').textContent=hasFrame?Number(d.source_fps||0).toFixed(1):'—';$('inferFps').textContent=ready?Number(d.infer_fps||0).toFixed(1):'—';$('uptime').textContent=fmtDuration(d.uptime_sec||0);
   $('viewer').classList.toggle('empty',!hasFrame);$('viewer').querySelector('.emptyText').textContent=status==='STOPPED'?'按「啟動相機」開始預覽':hasFrame?'':label+'，目前沒有有效畫面';
-  $('liveBadge').textContent=label;$('liveBadge').className='badge '+(hasFrame?'live':'warn');
+  $('liveBadge').textContent=label;$('liveBadge').className='camera-status '+(hasFrame?'live':'warn');
   $('recBadge').style.display=recording?'inline-flex':'none';recSince=recording&&d.recording_started_at?d.recording_started_at*1000:null;
   $('recTimer').textContent=recSince?fmtDuration((Date.now()-recSince)/1000):'—';
   $('viewResult').disabled=!ready;
-  updateSnapshotLabel();if(previousView!==effectiveLiveView()&&hasFrame)reloadStream();renderLabelScores(d);
+  updateSnapshotLabel();if(previousView!==effectiveLiveView()&&hasFrame)reloadStream();window.scorePanel?.update(d);
   $('expandLive').disabled=!hasFrame&&!document.querySelector('.camera-card').classList.contains('live-expanded');
   const cam=$('cameraToggle');cam.disabled=cameraBusy||['STARTING','STOPPING','OFFLINE'].includes(status)||recording;
   cam.textContent=running?'■ 停止相機':'▶ 啟動相機';cam.className='action wide '+(running?'danger':'primary');$('cameraQuickState').textContent=label;
@@ -330,8 +495,32 @@ function renderStatus(d={}){
   $('recordingDetails').textContent=d.recording?`錄影：${d.recording_encoder||'--'} · 分段 ${d.recording_segments||1} · 實測 ${d.recording_mbps??'--'} Mbps · 預估剩餘 ${d.recording_remaining_sec!=null?(d.recording_remaining_sec/3600).toFixed(1):'--'} 小時`:'';
   $('storageState').textContent=d.storage_free_mb==null?'未知':d.storage_ok===false?'不足':'正常';$('storageState').className='state '+(d.storage_ok===false?'bad':'idle');$('mediaStorage').textContent=`可用空間 ${fmtGb(d.storage_free_mb)}`;
   $('diagBackend').textContent=d.backend||'—';$('diagHardware').textContent=d.backend_status?.hardware_recording?'可用':'未使用';$('diagFrames').textContent=d.frame_seq||0;
-  $('sopReset').disabled=!(ready&&d.sop);$('sopFinish').disabled=!(ready&&d.sop);$('sopAck').disabled=!(ready&&d.sop?.alarm?.active);
-  $('lastUpdate').textContent=new Date().toLocaleTimeString();renderFlow(ready?d.sop:null);updateSettingsActionState();
+  $('sopReset').disabled=d.workflow_io?.trigger==='sequence'||!(ready&&d.sop);$('sopFinish').disabled=!(ready&&d.sop)||(d.workflow_io?.trigger==='sequence'&&d.sop.di_result!=='ACTIVE');$('sopAck').disabled=!(ready&&(d.sop?.correction?.can_ack||d.sop?.alarm?.active&&!d.sop.alarm.terminal));
+  const f=d.feature_cycle;
+  $('featureStart').hidden=f?.start!=='manual';
+  $('featureStart').disabled=!hasFrame||f?.phase!=='IDLE'||!!f?.error||d.definition_pending;
+  if(f){
+   $('sopReset').disabled=true;
+   $('sopFinish').disabled=!d.sop||f.phase!=='ACTIVE';
+  }
+  $('lastUpdate').textContent=new Date().toLocaleTimeString();
+  if((f&&triggerStatus(d)&&!liveNotice.holdingNG())||(ready&&(!d.sop||(!d.sop.steps?.length&&liveRoute(d))))){
+    const flow=$('flow');
+    const message=triggerStatus(d)||emptyFlowMessage(d);
+    if(flow.textContent!==message){
+      const note=document.createElement('div');note.className='subtle';note.textContent=message;
+      flow.replaceChildren(note);
+    }
+    $('flowCount').textContent='—';$('flowPct').textContent='—';
+    $('alarm').classList.toggle('on',!!d.sop?.alarm?.active);
+    $('alarm').textContent=d.sop?.alarm?.active?'⚠ '+(d.sop.alarm.message||'請確認警報'):'';
+  }else{
+    renderFlow(ready||liveNotice.holdingNG()?d.sop:null);
+    const fixing=correctionModel(d);
+    if(fixing){$('alarm').classList.add('on');$('alarm').textContent=liveTranslate(fixing.text)}
+    if(d.sop?.correction&&!fixing)$('sopAck').disabled=true;
+  }
+  renderRouteStatus(ready?d:null);updateSettingsActionState();
   $('pendingDefinition').style.display=d.definition_pending?'flex':'none';$('applyDefinitionBtn').disabled=recording||cameraBusy;
   const notice=d.error||d.recording_error||d.warning||(d.storage_ok===false?'儲存空間不足，請整理照片與錄影。':'');$('runtimeNotice').textContent=notice;$('runtimeNotice').style.display=notice?'block':'none';
   if(ready&&d.sop?.alarm?.active&&d.sop?.config?.web_alarm_enabled!==false)playAlarm(d.sop.alarm.seq);
@@ -343,23 +532,55 @@ function playAlarm(seq){if(!alarmAudio||alarmAudio.state!=='running'||lastAlarmS
 async function applyDefinition(){cameraBusy=true;renderStatus(lastStatus);try{const d=await req(`${A}/apply`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_id:lastStatus.product_id}),signal:AbortSignal.timeout(25000)});if(!d.success)throw Error(d.error);message(d.message||'已套用','ok');await pollOnce();reloadStream()}catch(e){message(e.message,'err')}finally{cameraBusy=false;renderStatus(lastStatus)}}
 
 function stateLabel(s){return({PENDING:'等待',DETECTING:'辨識中',DONE:'完成',TIMEOUT:'逾時'})[s]||s}
-function nodeClass(x,sop){const s=String(x.status||'PENDING').toUpperCase(),cur=Number(x.id)===Number(sop?.current_step_id||0);return `${s==='DONE'?'done':s==='TIMEOUT'?'alarm':''} ${cur&&s==='PENDING'?'current':''}`}
-function rowClass(x,sop){const s=String(x.status||'PENDING').toUpperCase();return s==='DONE'?'done':s==='TIMEOUT'||(sop?.alarm?.active&&Number(sop?.alarm?.step_id)===Number(x.id))?'alarm':''}
-function renderFlow(sop){if(!sop){$('flow').innerHTML='<div class="subtle">尚未啟用流程檢測。請選擇產品、建立步驟並套用；相機仍可單獨預覽。</div>';$('flowCount').textContent='0 / 0';$('flowPct').textContent='0%';$('alarm').classList.remove('on');return}const alarm=sop.alarm||{};$('alarm').classList.toggle('on',!!alarm.active);const alarmStep=(sop.steps||[]).find(x=>Number(x.id)===Number(alarm.step_id));const resolvedStep=alarm.active&&['STEP_SKIPPED','STEP_MISSING','STEP_TIMEOUT'].includes(alarm.code)&&alarmStep?.status==='DONE';$('alarm').textContent=alarm.active?'⚠ '+(resolvedStep?'先前步驟警報待確認；該步驟目前已完成。請確認警報紀錄後按「確認警報」。':(alarm.message||'Alarm')):'';if(resolvedStep){const detail=document.createElement('div');detail.textContent=alarm.message||'';$('alarm').appendChild(detail);}$('flowCount').textContent=`${sop.done_count||0} / ${sop.total_required||0}`;$('flowPct').textContent=sop.steps_complete&&alarm.active&&!sop.complete?'步驟已完成 · 警報待確認':`${Number(sop.progress_pct||0).toFixed(0)}%`;const steps=sop.steps||[];$('flow').innerHTML=steps.length?steps.map(x=>{const st=String(x.status||'PENDING').toUpperCase(),sub=[];if(x.matched_label)sub.push(`<span data-i18n-skip>${esc(x.matched_label)}</span>`);if(Number(x.last_score||0)>0)sub.push(`score ${Number(x.last_score).toFixed(3)}`);if(st==='DETECTING')sub.push(`hit ${x.consecutive_hits||0}/${x.min_consecutive_hits||1}`);return `<div class="flow-row ${rowClass(x,sop)}"><div class="flow-node ${nodeClass(x,sop)}"><div class="flow-dot">${st==='DONE'?'✓':esc(x.step_no)}</div><div><div class="flow-name"><span data-i18n-skip>${esc(x.name)}</span>${x.required?'':' · 選用'}</div><div class="flow-sub">${sub.length?sub.join(' · '):'等待辨識'}</div></div><div class="flow-state">${Number(x.id)===Number(sop.current_step_id)&&st==='PENDING'?'目前步驟':stateLabel(st)}</div></div></div>`}).join(''):'<div class="subtle">尚未建立檢測步驟。</div>'}
+function nodeClass(x,sop){if(stepNG(x,sop))return 'alarm';const s=String(x.status||'PENDING').toUpperCase(),cur=Number(x.id)===Number(sop?.current_step_id||0);return `${s==='DONE'?'done':s==='TIMEOUT'?'alarm':''} ${cur&&s==='PENDING'?'current':''}`}
+function rowClass(x,sop){if(stepNG(x,sop))return 'alarm';const s=String(x.status||'PENDING').toUpperCase();return s==='DONE'?'done':s==='TIMEOUT'||(sop?.alarm?.active&&Number(sop?.alarm?.step_id)===Number(x.id))?'alarm':''}
+function renderFlowRowCompact(x,sop){const st=String(x.status||'PENDING').toUpperCase(),sub=[];if(stepNG(x,sop))sub.push(ngDetail(x,sop));else if(x.matched_label)sub.push(`<span data-i18n-skip>${esc(x.matched_label)}</span>`);if(!stepNG(x,sop)&&Number(x.last_score||0)>0)sub.push(`score ${Number(x.last_score).toFixed(3)}`);if(st==='DETECTING')sub.push(`hit ${x.consecutive_hits||0}/${x.min_consecutive_hits||1}`);return `<div class="flow-row ${rowClass(x,sop)}"><div class="flow-node ${nodeClass(x,sop)}"><div class="flow-dot">${st==='DONE'?'✓':esc(x.display_no||x.step_no)}</div><div><div class="flow-name"><span data-i18n-skip>${esc(x.name)}</span>${x.required?'':' · 選用'}</div><div class="flow-sub">${sub.length?sub.join(' · '):'等待辨識'}</div></div><div class="flow-state">${stepNG(x,sop)?'NG':Number(x.id)===Number(sop.current_step_id)&&st!=='DONE'?'目前步驟':stateLabel(st)}</div></div></div>`}
+function ngDetail(step,sop){
+ const list=((sop.correction||sop.alarm).ng_hits||[]).filter(x=>String(x.step_id)===String(step.id));
+ return '<span data-i18n-skip>'+esc(list.map(x=>'NG · '+x.name+(Number.isFinite(x.score)?' · '+x.score.toFixed(4):'')).join(' / ')||'NG')+'</span>';
+}
+function renderFlow(sop){if(!sop){$('flow').innerHTML='<div class="subtle">尚未啟用流程檢測。請選擇產品、建立步驟並套用；相機仍可單獨預覽。</div>';$('flowCount').textContent='0 / 0';$('flowPct').textContent='0%';$('alarm').classList.remove('on');return}const alarm=sop.alarm||{};$('alarm').classList.toggle('on',!!alarm.active);const alarmStep=(sop.steps||[]).find(x=>Number(x.id)===Number(alarm.step_id));const resolvedStep=alarm.active&&['STEP_SKIPPED','STEP_MISSING','STEP_TIMEOUT'].includes(alarm.code)&&alarmStep?.status==='DONE';$('alarm').textContent=alarm.active?'⚠ '+(resolvedStep?'先前步驟警報待確認；該步驟目前已完成。請確認警報紀錄後按「確認警報」。':(alarm.message||'Alarm')):'';if(resolvedStep){const detail=document.createElement('div');detail.textContent=alarm.message||'';$('alarm').appendChild(detail)};$('flowCount').textContent=`${sop.done_count||0} / ${sop.total_required||0}`;$('flowPct').textContent=sop.steps_complete&&alarm.active&&!sop.complete?'步驟已完成 · 警報待確認':`${Number(sop.progress_pct||0).toFixed(0)}%`;const steps=sop.steps||[];if(!steps.length){$('flow').innerHTML='<div class="subtle">尚未建立檢測步驟。</div>';return}const currentId=Number(sop.correction?.step_id||(alarm.active&&alarm.code==='VISUAL_NG'?alarm.step_id:sop.current_step_id||0)),currentIndex=currentId?steps.findIndex(x=>Number(x.id)===currentId):steps.findIndex(x=>String(x.status||'').toUpperCase()!=='DONE'),current=currentIndex>=0?steps[currentIndex]:null,done=steps.filter(x=>!stepNG(x,sop)&&String(x.status||'').toUpperCase()==='DONE'),upcoming=steps.filter((x,i)=>i>currentIndex&&String(x.status||'').toUpperCase()!=='DONE').slice(0,2),route=(sop.current_path||[]).join(' › '),currentDetail=current&&String(current.status||'').toUpperCase()==='DETECTING'?'連續符合 '+(current.consecutive_hits||0)+' / '+(current.min_consecutive_hits||1)+' 影格':current?(current.last_score?'score '+Number(current.last_score).toFixed(3):stateLabel(String(current.status||'PENDING').toUpperCase())):'';const focus=current?`<div class="flow-focus ${alarm.active?'alarm-focus':''}"><small>${stepNG(current,sop)?'NG · #'+(currentIndex+1):'目前檢查 · '+esc(current.display_no||current.step_no)}</small><h3 data-i18n-skip>${esc(current.name)}</h3><p>${stepNG(current,sop)?ngDetail(current,sop):current.matched_label?esc(current.matched_label)+' · ':''}${stepNG(current,sop)?'':esc(currentDetail)}</p></div>`:`<div class="flow-focus ${sop.complete?'done-focus':''} ${alarm.active?'alarm-focus':''}"><small>${sop.complete?'流程完成':'目前位置'}</small><h3>${esc(sop.current_step_name||'等待流程開始')}</h3><p>${alarm.active?esc(alarm.message||'請確認警報'):sop.complete?'已完成所選路徑的必要檢查。':'等待影像或下一個條件分流。'}</p></div>`;const next=upcoming.length?'<div class="flow-next-title">接下來的檢查</div>'+upcoming.map(x=>'<div class="flow-next">'+esc(x.display_no||x.step_no)+' · '+esc(x.name)+'<span>'+(stepNG(x,sop)?'NG':stateLabel(String(x.status||'PENDING').toUpperCase()))+'</span></div>').join(''):'';const heading=(route?'<div class="flow-route">目前路徑：'+esc(route)+'</div>':'')+'<div class="flow-progress"><i style="width:'+Math.max(0,Math.min(100,Number(sop.progress_pct||0)))+'%"></i></div>'+focus+next;
+  const flow=$('flow');
+  if(!flow.querySelector('[data-flow-heading]')){
+    flow.innerHTML='<div data-flow-heading></div><details class="flow-completed" hidden><summary></summary><div></div></details><details class="flow-full"><summary></summary><div></div></details>';
+  }
+  const scrollTop=flow.scrollTop;
+  updateFlowMarkup(flow.querySelector('[data-flow-heading]'),heading);
+  updateFlowDetails(flow.querySelector('.flow-completed'),'已完成 '+done.length+' 項 · 展開查看',done,sop);
+  updateFlowDetails(flow.querySelector('.flow-full'),'查看本輪完整 '+steps.length+' 步',steps,sop);
+  flow.scrollTop=scrollTop;
+}
+
+function updateFlowMarkup(element,markup){
+  if(element.flowMarkup===markup)return;
+  element.innerHTML=markup;
+  element.flowMarkup=markup;
+}
+
+function updateFlowDetails(details,title,steps,sop){
+  details.hidden=!steps.length;
+  const summary=details.firstElementChild;
+  if(summary.flowTitle!==title){
+    summary.textContent=title;
+    summary.flowTitle=title;
+  }
+  if(steps.length)updateFlowMarkup(details.lastElementChild,steps.map(step=>renderFlowRowCompact(step,sop)).join(''));
+}
 async function sop(action){if(Number(lastStatus.product_id||0)<=0)return;try{await req(`${A}/sop/${action}`,{method:'POST'});await pollOnce()}catch(e){message(e.message,'err')}}
 
-function setMediaTab(tab){mediaPage=0;mediaTab=tab;for(const [id,val] of [['tabAll','all'],['tabRecordings','recording'],['tabPhotos','photo']])$(id).classList.toggle('on',val===tab);renderMedia()}
+function setMediaTab(tab){mediaPage=0;mediaTab=tab;for(const [id,val] of [['tabAll','all'],['tabRecordings','recording'],['tabPhotos','photo']]){$(id).classList.toggle('on',val===tab);$(id).setAttribute('aria-pressed',String(val===tab));}renderMedia()}
 let mediaPage=0;
 function renderMedia(){
   const term=$('mediaSearch').value.trim().toLowerCase();
   const all=mediaRows.filter(x=>(mediaTab==='all'||x.kind===mediaTab)&&(!term||(x.name+' '+new Date(Number(x.mtime)*1000).toLocaleString()).toLowerCase().includes(term)));
   const pages=Math.max(1,Math.ceil(all.length/30));mediaPage=Math.max(0,Math.min(mediaPage,pages-1));const rows=all.slice(mediaPage*30,mediaPage*30+30);
-  $('mediaSummary').textContent=`共 ${mediaRows.length} 個檔案`;$('mediaPageInfo').textContent=`${mediaPage+1} / ${pages}`;$('mediaPrev').disabled=mediaPage===0;$('mediaNext').disabled=mediaPage>=pages-1;
+  $('clearMediaFilter').hidden = !term && mediaTab === 'all';
+  $('mediaSummary').textContent=`顯示 ${all.length}／${mediaRows.length} 個檔案`;$('mediaPageInfo').textContent=`${mediaPage+1} / ${pages}`;$('mediaPrev').disabled=mediaPage===0;$('mediaNext').disabled=mediaPage>=pages-1;
   $('mediaBody').innerHTML=rows.length?rows.map(x=>{
     const active=!!x.active,url=mediaUrl(x.path);
     const thumb=x.kind==='photo'?`<img loading="lazy" src="${url}" alt="照片縮圖" style="width:64px;height:40px;object-fit:cover;border-radius:5px">`:'🎬 錄影';
     return `<tr><td>${thumb}${active?' · 錄影中':x.incomplete?' · 未完成':''}</td><td class="mediaName" data-i18n-skip title="${esc(x.name)}">${esc(x.name)}</td><td>${new Date(Number(x.mtime)*1000).toLocaleString()}</td><td>${fsize(x.size)}</td><td><div class="mediaActions">${active?'<span>儲存完成後可操作</span>':x.incomplete?`<span>未完成檔案</span><button class="mini del" data-delete-path="${esc(x.path)}">刪除</button>`:`<a class="mini" href="${url}" target="_blank" rel="noopener">開啟</a><a class="mini" href="${mediaUrl(x.path,true)}">下載</a><button class="mini del" data-delete-path="${esc(x.path)}">刪除</button>`}</div></td></tr>`;
-  }).join(''):'<tr><td colspan="5" class="emptyMedia">沒有符合的檔案。請回即時檢測拍照或錄影。</td></tr>';
+  }).join(''):`<tr><td colspan="5" class="emptyMedia">${mediaRows.length ? '找不到符合篩選條件的檔案。' : '目前沒有檔案。拍照或錄影儲存完成後會出現在這裡。'}</td></tr>`;
 }
 $('mediaBody').addEventListener('click',e=>{const b=e.target.closest('[data-delete-path]');if(b)deleteMedia(b.dataset.deletePath)});
 
@@ -372,7 +593,8 @@ function updateAiFields(){const enabled=Number($('product').value||0)>0;$('infer
 function settingsFormValue(){return JSON.stringify({camera:$('camera').value,resolution:$('resolution').value,rotation:$('rotation').value,ldc:$('ldc').checked,product:$('product').value,infer_fps:$('infer_fps').value,recording_bitrate:$('recording_bitrate').value,recording_max_height:$('recording_max_height').value,recording_fps:$('recording_fps').value,recording_segment_seconds:$('recording_segment_seconds').value,min_free_mb:$('min_free_mb').value,backend:$('backend').value,source:$('source').value})}
 function captureSettingsBaseline(){settingsBaseline=settingsFormValue();settingsDirty=false;updateSettingsActionState()}
 function markSettingsDirty(){if(!settingsBaseline)return;settingsDirty=settingsFormValue()!==settingsBaseline;updateSettingsActionState()}
-function updateSettingsActionState(){const blocked=!!lastStatus.recording||settingsBusy;$('applySettingsBtn').disabled=!settingsDirty||blocked;$('discardSettingsBtn').disabled=!settingsDirty||settingsBusy;$('pageSettingsBtn').textContent=settingsDirty?'設定 •':'設定';if(settingsBusy)$('settingsStatus').textContent='套用設定中…';else if(lastStatus.recording&&settingsDirty)$('settingsStatus').textContent='尚未儲存，請先停止錄影再套用。';else $('settingsStatus').textContent=settingsDirty?'尚有未儲存的變更。':'設定已儲存。'}
+function updateSettingsActionState(){
+  $('cameraPending').hidden = !settingsDirty;const blocked=!!lastStatus.recording||settingsBusy;$('applySettingsBtn').disabled=!settingsDirty||blocked;$('discardSettingsBtn').disabled=!settingsDirty||settingsBusy;$('pageSettingsBtn').textContent=settingsDirty?'設定 •':'設定';if(settingsBusy)$('settingsStatus').textContent='套用設定中…';else if(lastStatus.recording&&settingsDirty)$('settingsStatus').textContent='尚未儲存，請先停止錄影再套用。';else $('settingsStatus').textContent=settingsDirty?'尚有未儲存的變更。':'設定已儲存。'}
 async function loadConfig(showToast=false){
   try{const d=await req(`${A}/config`),c=d.config||{};ensureOption($('camera'),c.camera??0,`Camera ${c.camera??0} · current`);ensureOption($('resolution'),`${c.width||1920}x${c.height||1080}`,`${c.width||1920} × ${c.height||1080} · current`);$('rotation').value=String(c.rotation??0);$('ldc').checked=!!c.ldc;ensureOption($('product'),c.product_id||0,`產品 ${c.product_id}（請確認是否存在）`);ensureOption($('infer_fps'),Number(c.infer_fps||5),`${Number(c.infer_fps||5)} FPS · current`);ensureOption($('recording_bitrate'),Number(c.recording_bitrate??0),Number(c.recording_bitrate??0)===0?'Automatic · current':`${(Number(c.recording_bitrate)/1000000).toFixed(1).replace(/\.0$/,'')} Mbps · current`);for(const [key,fallback] of [['recording_max_height',1080],['recording_fps',15],['recording_segment_seconds',600]])ensureOption($(key),Number(c[key]??fallback),String(c[key]??fallback));ensureOption($('min_free_mb'),Number(c.min_free_mb??10240),`${fmtGb(c.min_free_mb??10240)} · current`);$('backend').value=c.backend||'auto';$('source').value=c.source??'0';updateBackendFields();updateAiFields();captureSettingsBaseline();if(showToast)message('已放棄變更。','ok')}catch(e){$('settingsStatus').textContent='無法讀取設定。';message('Settings: '+e.message,'err')}
 }
@@ -382,14 +604,128 @@ async function applySettings(){
   try{const res=String($('resolution').value).split('x'),width=Number(res[0]),height=Number(res[1]);if(!width||!height)throw Error('Invalid resolution selection');const data={restart:!!lastStatus.running,backend:$('backend').value,source:$('source').value,camera:Number($('camera').value),rotation:Number($('rotation').value),width,height,infer_fps:Number($('infer_fps').value),recording_bitrate:Number($('recording_bitrate').value),recording_max_height:Number($('recording_max_height').value),recording_fps:Number($('recording_fps').value),recording_segment_seconds:Number($('recording_segment_seconds').value),min_free_mb:Number($('min_free_mb').value),ldc:$('ldc').checked,product_id:Number($('product').value)};const wasRunning=!!lastStatus.running;const d=await req(`${A}/config`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!d.success)throw Error(d.error||'Apply failed');message(wasRunning?'設定已儲存，相機重新啟動中…':'設定已儲存。','ok');if(wasRunning)setTimeout(reloadStream,700);await pollOnce();await loadConfig(false)}catch(e){message(e.message,'err')}finally{settingsBusy=false;updateSettingsActionState()}
 }
 
-async function pollOnce(){try{const d=await req(`${A}/status?t=${Date.now()}`),wasRunning=!!lastStatus.running;renderStatus(d);if(d.running&&!wasRunning)reloadStream();if(Number(d.media_version??-1)!==mediaVersion||(d.recording&&Date.now()-lastMediaRefresh>2500))loadMedia(false)}catch(e){renderStatus({...lastStatus,status:'OFFLINE',running:false,frame_fresh:false,inference_ready:false,sop:null,error:'與設備連線中斷，畫面及檢測結果已停用。'});$('live').removeAttribute('src')}}
+function renderWorkflowIO(io) {
+  const timeLabel = value => value ? new Date(value * 1000).toLocaleTimeString() : '—';
+  $('ioLinkState').textContent = !io ? '目前未啟用 ZLAN，或相機尚未套用流程' :
+    io.connected ? '通訊正常 · Start DI' + io.start_di : '通訊未就緒' + (io.error ? '：' + io.error : '');
+  $('ioInputs').textContent = [0,1,2].map(index => 'DI' + (index+1) + ' ' +
+    (io?.connected && io.inputs ? (io.inputs[index] ? '有效' : '無效') : '—')).join(' · ');
+  const waitingLabels = {clear:'等待檢測區清空', external_start:'等待 Start DI', vision_ready:'等待工件就位', stabilizing:'等待影像條件穩定'};
+  const waiting = featureHint(lastStatus)||triggerStatus(lastStatus)||waitingLabels[lastStatus.sop?.packaging?.waiting_for];
+  $('liveCycleStatus').hidden = true;
+  $('cycleWaitState').hidden = !waiting;
+  $('cycleWaitState').textContent = waiting || '';
+  $('ioStartState').textContent = (waiting ? waiting + ' ｜ ' : '') + '最近偵測 DI：' + timeLabel(io?.last_edge) + ' ｜ 最近接受 Start：' + timeLabel(io?.last_start);
+  const out = io?.last_output;
+  $('ioOutputState').textContent = !out ? '最近回傳：—' :
+    '最近回傳：' + out.verdict + ' → DO' + out.channel + ' · ' +
+    (out.ok ? '脈衝完成' : '失敗：' + out.error) + ' · ' + timeLabel(out.at);
+  $('liveZlanState').textContent = io ? [$('ioLinkState').textContent,
+    $('ioInputs').textContent, $('ioOutputState').textContent].join(' ｜ ') : '';
+}
+const zlanForm = $('zlanDeviceForm');
+const zlanEndpoint = A + '/external-devices/zlan';
+const zlanMessage = $('ioDeviceMessage');
+function fillZlan(config) {
+  for (const field of zlanForm.elements) {
+    if (!field.name || !(field.name in config)) continue;
+    if (field.type === 'checkbox') field.checked = config[field.name];
+    else field.value = config[field.name];
+  }
+}
+async function loadZlan() {
+  const data = await req(zlanEndpoint);
+  fillZlan(data.config);
+  zlanMessage.textContent = data.configured ? '已儲存共用設備設定' :
+    '尚未儲存共用設備設定。原本的產品設定會繼續使用。';
+}
+function zlanPost(path, data) {
+  return req(zlanEndpoint + path, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+}
+zlanForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const data = {};
+  for (const field of zlanForm.elements) {
+    if (!field.name) continue;
+    data[field.name] = field.type === 'checkbox' ? field.checked :
+      field.type === 'number' ? Number(field.value) : field.value;
+  }
+  event.submitter.disabled = true;
+  try {
+    const saved = await zlanPost('', data);
+    fillZlan(saved.config);
+    zlanMessage.textContent = '已儲存。啟動相機並套用使用 ZLAN 的流程後生效。';
+  } catch (error) {
+    zlanMessage.textContent = error.message;
+  } finally {
+    event.submitter.disabled = false;
+  }
+});
+$('ioRefresh').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  zlanMessage.textContent = '讀取 DI 中…';
+  try {
+    const result = await zlanPost('/test', {});
+    zlanMessage.textContent = '通訊正常 · ' + result.inputs.map((value,index) =>
+      'DI' + (index+1) + ' ' + (value ? '有效' : '無效')).join(' · ');
+  } catch (error) {
+    zlanMessage.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+loadZlan().catch(error => { zlanMessage.textContent = error.message; });
+async function pollOnce(){try{const d=await req(`${A}/status?compact=1&t=${Date.now()}`),wasRunning=!!lastStatus.running;renderStatus(d);renderWorkflowIO(d.workflow_io);if(d.running&&!wasRunning)reloadStream();if(Number(d.media_version??-1)!==mediaVersion||(d.recording&&Date.now()-lastMediaRefresh>2500))loadMedia(false)}catch(e){renderWorkflowIO(null);$('ioLinkState').textContent='無法讀取相機狀態';renderStatus({...lastStatus,status:'OFFLINE',running:false,frame_fresh:false,inference_ready:false,sop:null,error:'與設備連線中斷，畫面及檢測結果已停用。'});$('live').removeAttribute('src')}}
 async function pollLoop(){await pollOnce();setTimeout(pollLoop,800)}
 setInterval(()=>{if(lastStatus.recording&&recSince)$('recTimer').textContent=fmtDuration((Date.now()-recSince)/1000)},500);
 window.addEventListener('beforeunload',e=>{if(settingsDirty){e.preventDefault();e.returnValue=''}});
-for(const evt of ['change','input'])document.addEventListener(evt,e=>{if(e.target&&e.target.closest&&e.target.closest('#pageSettings'))markSettingsDirty()});
+for(const evt of ['change','input'])document.addEventListener(evt,e=>{if(e.target&&e.target.closest&&e.target.closest('#pageSettings')&&!e.target.closest('#archiveCard,#ioStatusCard'))markSettingsDirty()});
 (async()=>{await loadProducts();await loadConfig(false);await loadMedia(true);await pollOnce();updateSnapshotLabel();if(lastStatus.running)reloadStream();pollLoop()})().catch(e=>message(e.message,'err'));
 </script>
-<script src="/static/inspection.js"></script>
-<script src="/static/packaging_operator.js?v=2.4.8"></script>
+<script src="/static/inspection.js?v=correction1"></script>
+<script src="/static/packaging_operator.js?v=correction1"></script>
+<script>function openSettingsFromLink() {
+  const selected = [...document.querySelectorAll('.settingsNav a')].find(link => link.hash === location.hash);
+  if (!selected) return;
+  const panel = document.getElementById(selected.hash.slice(1)).closest('[data-settings-panel]');
+  for (const item of document.querySelectorAll('[data-settings-panel]')) item.hidden = item !== panel;
+  for (const link of document.querySelectorAll('.settingsNav a')) {
+    if (link === selected) link.setAttribute('aria-current','location');
+    else link.removeAttribute('aria-current');
+  }
+  switchPage('settings');
+  requestAnimationFrame(() => document.querySelector('.settingsWorkspace').scrollIntoView({block:'start'}));
+}
+window.addEventListener('hashchange', openSettingsFromLink);
+openSettingsFromLink();
+</script>
+<script src="/static/archive.js?v=auto1"></script>
+<script>
+function renderRouteStatus(d){
+ let box=document.getElementById('routeStatus');
+ if(!box){box=document.createElement('div');box.id='routeStatus';box.style.cssText='margin:10px 12px;padding:10px;border:1px solid #427b87;border-radius:8px;font-size:13px';document.getElementById('flow').before(box);}
+ const route=d&&liveRoute(d);
+ box.hidden=!route||!!triggerStatus(d);if(box.hidden)return;
+ if(route.schema===2){
+  const nodes=[];
+  const label=value=>{const span=document.createElement('span');span.setAttribute('data-i18n-skip','');span.textContent=value;nodes.push(span)};
+  if(route.trace?.length){
+   nodes.push('已選路徑：');
+   route.trace.forEach((item,i)=>{
+    if(i)nodes.push(' ／ ');
+    label(item.switch_name);nodes.push(' → ');
+    if(item.case_id===':default-bypass')nodes.push(item.case_name);else label(item.case_name);
+   });
+   nodes.push(' · ');
+  }
+  if(route.current_path?.length){nodes.push('目前等待：');label(route.current_path.join(' / '))}
+  else nodes.push(route.action==='bypass'?(d.frame_pass?'免檢 PASS':'等待免檢條件確認'):'執行所選路徑的檢查');
+  box.replaceChildren(...nodes);return;
+ }
+ const names={UNKNOWN:'等待明確的外觀條件',CONFLICT:'外觀同時符合多條路徑，待確認',INVALID:'分流設定異常，請重新設定'};
+ box.textContent=route.state==='SELECTED'?`目前分支：${route.branch_name} · ${route.action==='bypass'?(d.frame_pass?'免檢 PASS':'免檢條件待確認'):'細節檢測'}${route.locked?' · 已鎖定至本次重置':''}`:names[route.state]||'等待辨識';
+}
+</script>
 </body>
 </html>

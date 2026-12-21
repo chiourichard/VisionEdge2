@@ -171,7 +171,7 @@
   ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 </style>
-<link rel="stylesheet" href="/static/workspace.css?v=2.4.7"><link rel="stylesheet" href="/static/primary_nav.css?v=2.4.7"></head>
+<link rel="stylesheet" href="/static/workspace.css?v=20261029-r3"><link rel="stylesheet" href="/static/primary_nav.css?v=2.4.7"></head>
 <body class="workspace">
 <div id="app">
 
@@ -263,6 +263,9 @@
         <div style="flex:1"></div>
         <span id="regionCount" style="font-weight:400;font-size:11px;text-transform:none;letter-spacing:0;"></span>
       </div>
+      <div style="padding:6px 10px;font-size:12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><label for="newMargin">新樣板搜尋範圍</label>
+<select id="newMargin" style="max-width:100%"><option value="10">±10 px</option><option value="30" selected>±30 px</option><option value="50">±50 px</option><option value="100">±100 px</option><option value="0">全圖搜尋</option></select>
+<span>僅套用到新框選。偏移 0 會搜尋全圖，耗用較多資源。</span></div>
       <div class="region-table-wrap">
         <table>
           <thead>
@@ -423,7 +426,7 @@
 </div>
 
 <!-- Hidden video element for frame capture -->
-<script src="/static/visionedge_i18n.js?v=2.4.7"></script><script>
+<script src="/static/visionedge_i18n.js?v=perf1"></script><script>
 // ══════════════════════════════════════════════════════════════
 // Design principle:
 //  state.regions x/y/w/h are always original pixel coords
@@ -1575,7 +1578,7 @@ function drawEnd(e) {
   // always carries its own correct source image, independent of what's on screen
   // at save time.
   const region = {
-    label, sample_hint:hint, x, y, w, h, threshold:thr, search_margin:0, _sel:false,
+    label, sample_hint:hint, x, y, w, h, threshold:thr, search_margin:Number(document.getElementById("newMargin").value), _sel:false,
     _srcB64: srcB64,
     _captureId: captureId,
     _videoTimeLabel: currentVideoTimeLabel(),
@@ -1705,10 +1708,10 @@ function renderTable() {
       <td>${em
         ?`<input type="number" value="${r.search_margin||0}" min="0" step="1" style="width:56px"
             title="0＝全圖搜尋；大於 0＝原位置附近搜尋（像素）"
-            oninput="S.regions[${i}].search_margin=Number(this.value);drawOverlay();workspaceDirtyUI();" aria-label="位置容許偏移">`
+            oninput="S.regions[${i}].search_margin=Number(this.value);this.nextElementSibling.hidden=Number(this.value)>0;drawOverlay();workspaceDirtyUI();" aria-label="位置容許偏移"><small style="color:#9b5404" ${r.search_margin>0?'hidden':''}>全圖搜尋</small>`
         :(r.search_margin>0
           ?`<span style="color:var(--accent);font-family:var(--font-mono)">±${r.search_margin}</span>`
-          :`<span style="color:var(--text-dim);font-size:11px">Full</span>`)}</td>
+          :`<span style="color:var(--text-dim);font-size:11px">全圖搜尋</span>`)}</td>
       <td class="label-actions">${em?`<button type="button" class="btn label-delete" onclick="event.stopPropagation();delRegion(${i})" aria-label="刪除 Label" title="儲存後才會刪除；取消編輯可還原">刪除</button>`:'—'}</td>`;
     tr.addEventListener('click', e=>{
       if (e.target.tagName==='INPUT'||e.target.tagName==='BUTTON'||e.target.tagName==='SELECT') return;
@@ -2124,6 +2127,7 @@ document.addEventListener('DOMContentLoaded', init);
 <p><label class="btn">載入測試圖片<input id="imageTestFiles" type="file" accept="image/png,image/jpeg" multiple onchange="runImageTests(this.files)" style="display:none"></label></p>
 <p class="hint">可選多張 PNG／JPEG，最多 20 張，每張 20 MB。請使用與取樣畫面相同尺寸及視角的完整圖片。</p>
 <p id="imageTestStatus" role="status"></p><div id="imageTestResults"></div><img id="imageTestPreview" hidden alt="測試圖片與比對位置" style="max-width:100%;max-height:55vh;object-fit:contain;margin-top:12px">
-</dialog><script src="/static/image_test.js?v=2.4.7"></script></body>
+</dialog><script src="/static/image_test.js?v=2.4.7"></script><script src="/static/label_layout.js?v=20261029-r3"></script></body>
 </html>
+
 

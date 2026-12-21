@@ -370,7 +370,7 @@ class GstH264Mp4Recorder:
             mux.set_property('faststart', True)
         except Exception:
             pass
-        sink.set_property('location', str(self.path))
+        sink.set_property('location', str(self.path) + '.part')
         sink.set_property('sync', False)
         for el in (self.src, parser, mux, sink):
             self.pipeline.add(el)
@@ -420,7 +420,9 @@ class GstH264Mp4Recorder:
             if pipeline is not None:
                 bus = pipeline.get_bus()
                 msg = bus.timed_pop_filtered(5 * Gst.SECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR)
-                if msg is not None and msg.type == Gst.MessageType.ERROR:
+                if msg is None:
+                    error = 'MP4 finalization timed out'
+                elif msg.type == Gst.MessageType.ERROR:
                     err, dbg = msg.parse_error()
                     error = f'{err}: {dbg}'
                 pipeline.set_state(Gst.State.NULL)
@@ -429,9 +431,16 @@ class GstH264Mp4Recorder:
             error = str(exc)
         if self.frames == 0:
             try:
-                self.path.unlink(missing_ok=True)
+                Path(str(self.path) + '.part').unlink(missing_ok=True)
             except Exception:
                 pass
+        elif not error:
+            try:
+                Path(str(self.path) + '.part').replace(self.path)
+                from capture_archive import published
+                published(self.path)
+            except Exception as exc:
+                error = str(exc)
         return {'success': not bool(error), 'error': error, 'path': str(self.path), 'frames': self.frames}
 
 
@@ -447,7 +456,7 @@ class QtiGstCameraBackend(CameraBackend):
         self.frame_sink = None
         self.h264_sink = None
         self.encoder = None
-        self._frames: 'queue.Queue[np.ndarray]' = queue.Queue(maxsize=1)
+        self._frames: 'queue.Queue[tuple]' = queue.Queue(maxsize=1)
         self._recorder: Optional[GstH264Mp4Recorder] = None
         self._record_path = ''
         self._record_lock = threading.RLock()
@@ -485,7 +494,8 @@ class QtiGstCameraBackend(CameraBackend):
             if not ok:
                 return Gst.FlowReturn.OK
             try:
-                frame = _decode_jpeg(bytes(info.data))
+                encoded = bytes(info.data)
+                frame = _decode_jpeg(encoded)
             finally:
                 buf.unmap(info)
             if frame is not None:
@@ -494,7 +504,7 @@ class QtiGstCameraBackend(CameraBackend):
                 except queue.Empty:
                     pass
                 try:
-                    self._frames.put_nowait(frame)
+                    self._frames.put_nowait((frame, encoded))
                 except queue.Full:
                     pass
         except Exception as exc:
@@ -755,7 +765,8 @@ class QtiGstCameraBackend(CameraBackend):
         if self._last_error.lower().startswith('gst-resource-error'):
             return None
         try:
-            return self._frames.get(timeout=max(0.05, timeout))
+            frame, self.preview_jpeg = self._frames.get(timeout=max(0.05, timeout))
+            return frame
         except queue.Empty:
             return None
 
@@ -773,7 +784,7 @@ class QtiGstCameraBackend(CameraBackend):
             rec = GstH264Mp4Recorder(path, caps)
             rec.start()
             self._recorder = rec
-            self._record_path = str(path)
+            self._record_path = str(path) + '.part'
             # With a one-second GOP, the recorder begins on the next IDR even if
             # the vendor force-key-unit event is unavailable.
             return True, str(path)
@@ -857,11 +868,93 @@ def serialized_control(fn):
     return call
 
 
+def mark_ng(image, results, sop):
+    from vision_core import ascii_label
+    numbers = {st['id']:i for i,st in enumerate((sop or {}).get('steps',[]),1)}
+    labels = []
+    height,width = image.shape[:2]
+    scale = max(.45,min(1.2,width/1550))
+    for r in results:
+        if not r.get('reject') or r.get('watch_only'):
+            continue
+        loc = r.get('match_loc') or (r.get('x'),r.get('y'))
+        size = r.get('match_size') or (r.get('w'),r.get('h'))
+        if None in loc or not all(size):
+            continue
+        x,y = map(int,loc)
+        w,h = map(int,size)
+        number = numbers.get(r.get('item_id'))
+        prefix = f'#{number} ' if number else ''
+        text = prefix+'NG '+ascii_label(r)
+        if isinstance(r.get('score'),(int,float)):
+            text += ' %.4f'%r['score']
+        (tw,th),base = cv2.getTextSize(text,cv2.FONT_HERSHEY_SIMPLEX,scale,2)
+        left = max(0,min(x,width-tw-8))
+        line = th+base+8
+        top = y-line-4 if y>=line+4 else min(height-line,y+h+5)
+        for _ in range(len(labels)):
+            if not any(abs(top-b)<line and left<c and a<left+tw+8 for a,b,c in labels):
+                break
+            top = (top+line) % max(1,height-line)
+        labels.append((left,top,left+tw+8))
+        cv2.rectangle(image,(left,top),(left+tw+8,top+line),(16,16,186),-1)
+        cv2.putText(image,text,(left+4,top+th+3),cv2.FONT_HERSHEY_SIMPLEX,scale,(255,255,255),2,cv2.LINE_AA)
+        cv2.rectangle(image,(x,y),(x+w,y+h),(0,0,255),max(3,round(scale*6)))
+
+
+def draw_current_step_results(frame, results, rules, sop, cache):
+    """Return a step-scoped visualization, or None for ordinary inspection.
+
+    Use the evaluated frame and draw every rejected sample last.
+    """
+    rejected = [r for r in results if r.get('reject') and not r.get('watch_only')]
+    if not sop or not sop.get('enabled') or (len(sop.get('steps') or []) <= 1 and not rejected):
+        return None
+    image = frame.copy()
+    current = sop.get('current_step_id')
+    correction = sop.get('correction') or {}
+    if correction.get('step_id'):
+        current = correction['step_id']
+    if (sop.get('complete') or not current) and not rejected:
+        return image
+    key = str(current)
+    region_ids = {str(item['region_id']) for rule in rules
+                  if rule.get('id') is not None and str(rule['id']) == key
+                  for item in rule.get('items', []) if item.get('region_id') is not None}
+    regions = {str(r['id']): r for r in getattr(cache, 'regions', [])}
+    for r in results:
+        if r.get('item_id') is not None:
+            visible = str(r['item_id']) == key
+        else:
+            visible = r.get('id') is not None and str(r['id']) in region_ids
+        if not visible or r.get('reject') or r.get('watch_only'):
+            continue
+        source = r if 'x' in r else regions.get(str(r.get('id')), {})
+        x, y = int(source.get('x') or 0), int(source.get('y') or 0)
+        w, h = int(source.get('w') or 0), int(source.get('h') or 0)
+        if w > 0 and h > 0:
+            cv2.rectangle(image, (x, y), (x+w, y+h), (255, 200, 0), 2)
+        color = (0, 60, 255) if r.get('reject') else (0, 180, 180) if r.get('sample_role') == 'NG' else (0, 255, 80) if r.get('pass') else (0, 60, 255)
+        loc, size = r.get('match_loc'), r.get('match_size')
+        if loc and size:
+            x, y = map(int, loc); w, h = map(int, size)
+            cv2.rectangle(image, (x, y), (x+w, y+h), color, 3)
+        if w > 0 and h > 0:
+            from vision_core import ascii_label
+            label = '['+str(r.get('sample_role') or 'OK')+'] '+ascii_label(r)
+            score = r.get('score')
+            text = label + (f' {score:.3f}' if isinstance(score, (int, float)) else '')
+            cv2.putText(image, text, (max(0, x), max(12, y-6)), cv2.FONT_HERSHEY_SIMPLEX, .45, color, 1, cv2.LINE_AA)
+    return image
+
+
 class EdgeRuntime:
     """Single-camera orchestrator. `base` is the imported server.py module."""
 
     def __init__(self, base_module, config_path: Path = DEFAULT_CONFIG_PATH):
         _ensure_dirs()
+        from score_review import ScoreReview
+        self.score_review = ScoreReview()
         self.control_lock = threading.RLock()
         self.definition_pending = False
         self.active_revision = None
@@ -876,6 +969,14 @@ class EdgeRuntime:
         self._definition_request = None
         self.backend: Optional[CameraBackend] = None
         self.soft_rec = SoftwareRecorder(self.cfg)
+        self.workflow_io = None
+        self.trigger_io = None
+        self.di_cycle = None
+        self.trigger_capture = None
+        self.workflow_rec = None
+        self.workflow_encoder = None
+        self.workflow_frame = None
+        self.workflow_prefix = None
         self._recorder_state = None
         self.cache_mgr = None
         self.engine = None
@@ -883,10 +984,15 @@ class EdgeRuntime:
         self.packaging_templates = {}
         self.product = None
         self.latest_raw: Optional[np.ndarray] = None
+        self.display_event = self.display_frame = None
         self.latest_result: Optional[np.ndarray] = None
         self.latest_raw_jpeg: bytes = b''
         self.latest_result_jpeg: bytes = b''
         self.frame_seq = 0
+        self._result_seq = 0
+        self._preview_lock = threading.Lock()
+        self.last_inspection_ms = None
+        self.peak_inspection_ms = None
         self.infer_seq = 0
         self.started_at = None
         self.last_frame_at = None
@@ -922,6 +1028,7 @@ class EdgeRuntime:
         )
 
     def _prepare_inference(self) -> None:
+        self.score_review.clear()
         self._release_inference()
         if int(self.cfg.product_id or 0) <= 0:
             # Camera-only mode is a normal operating mode, not a warning.
@@ -941,7 +1048,11 @@ class EdgeRuntime:
         sop_cfg = self.base.vc.load_product_sop_config(self.base.DB_PATH, int(self.cfg.product_id))
         self.cache_mgr = mgr
         self.engine = self.base.vc.SopFlowEngine(steps, sop_cfg) if sop_cfg.get('enabled') and steps else None
+        if getattr(mgr.get(), 'routing', {}).get('enabled') and sop_cfg.get('enabled'):
+            from conditional_flow import make_engine
+            self.engine = make_engine(mgr.get(), steps, sop_cfg)
         self.product = product
+        self.display_event = self.display_frame = None
         self.sop = self.engine.summary() if self.engine else None
         self._prepare_packaging(cache=mgr.get())
         if mgr._db_version() != self.active_revision:
@@ -957,13 +1068,45 @@ class EdgeRuntime:
             cfg = pc.load_settings(conn, self.cfg.product_id)
         finally:
             conn.close()
+        io = cfg.get('workflow_io', {})
+        if cfg.get('feature'):
+            from feature_cycle import FeatureCycle
+            f = cfg['feature']
+            if f['output'] or f['start']=='di':
+                from external_devices import DEVICE_PATH, make_client, resolve_device
+                from workflow_zlan import WorkflowIO
+                device = resolve_device(DEVICE_PATH,io)
+                self.workflow_io = WorkflowIO(make_client(device), device['start_di'],
+                    device['pass_do'],device['fail_do'],device['pulse_ms'], device.get('fail_seconds', 0))
+            if self.engine:
+                self.engine.config.update(alarm_latch=True,auto_reset_mode='MANUAL')
+            self.trigger_io = FeatureCycle(f,cache,self.engine,self.workflow_io)
+            self.di_timeout = 0
+            return
+        if io.get('trigger') in ('polling', 'free', 'sequence'):
+            from external_devices import DEVICE_PATH, make_client, resolve_device
+            from workflow_zlan import TriggerIO
+            if io['trigger'] == 'sequence':
+                if not self.engine or cfg['enabled'] or not io.get('enabled'):
+                    raise RuntimeError('ZLAN 順序檢測需要順序模式及至少一個必要檢查')
+                self.engine.config['alarm_latch'] = True
+                self.engine.config['auto_reset_mode'] = 'MANUAL'
+                self.di_timeout = io.get('cycle_timeout_sec', 0)
+            elif self.engine or cfg['enabled'] or not io.get('enabled'):
+                raise RuntimeError('ZLAN 單張觸發須使用單張檢查並關閉視覺循環')
+            if not cache.inspection_items and not getattr(cache, 'routing', {}).get('enabled'):
+                raise RuntimeError('請先建立檢查')
+            device = resolve_device(DEVICE_PATH, io)
+            seconds = io.get('delay_sec', 2) if io['trigger']=='polling' else io.get('repeat_sec', 0)
+            self.trigger_io = self.workflow_io = TriggerIO(make_client(device), device, io['trigger'], seconds)
+            return
         if not cfg['enabled']:
             return
         if getattr(self, 'inspection_active', lambda: False)():
-            raise RuntimeError('請先結束手動檢測，再啟動自動包裝循環')
+            raise RuntimeError('請先結束手動檢測，再啟動自動檢測循環')
         if not self.engine or self.cfg.infer_fps < 2:
-            raise RuntimeError('影像包裝循環需要啟用 SOP，且檢測更新率至少每秒 2 次')
-        steps = self.engine.steps_cfg
+            raise RuntimeError('影像觸發循環需要啟用 SOP，且檢測更新率至少每秒 2 次')
+        steps = getattr(self.engine, 'all_steps', self.engine.steps_cfg)
         conn = self.base.get_db()
         try:
             pc.validate_settings(conn, self.cfg.product_id, cfg, steps, True)
@@ -974,7 +1117,7 @@ class EdgeRuntime:
             if role == 'ready' and cfg['mode'] == 'fixture':
                 continue
             if cfg[field] not in by_id:
-                raise RuntimeError('包裝觸發樣板無法讀取，請重新設定')
+                raise RuntimeError('循環觸發樣板無法讀取，請重新設定')
             reg = copy.deepcopy(by_id[cfg[field]])
             reg['search_margin'] = cfg['margin']
             self.packaging_templates[role] = reg
@@ -985,26 +1128,123 @@ class EdgeRuntime:
         journal = pc.CycleJournal(EDGE_RUNTIME_DIR / 'packaging_history.sqlite3')
         journal.recover(self.cfg.product_id)
         pid, revision = self.cfg.product_id, self.active_revision
+        # Controls are loaded with the active product. Existing installs default off.
+        from workflow_recording import WorkflowRecording
+        options = cfg.get('workflow_recording', {})
+        if options.get('enabled'):
+            encoder = SoftwareRecorder(self.cfg)
+            self.workflow_encoder = encoder
+            def start_clip(cycle_id):
+                if not self._storage_ok() or self.workflow_frame is None:
+                    raise RuntimeError('Workflow recording requires a fresh frame and free disk space')
+                # Separate staging directory keeps finalized segments invisible until verdict.
+                staging = EDGE_RUNTIME_DIR / 'workflow_recordings' / cycle_id
+                staging.mkdir(parents=True, exist_ok=True)
+                ok, detail = encoder.start(self.workflow_frame, staging / 'cycle.mp4', 'result')
+                if not ok:
+                    raise RuntimeError(str(detail))
+                self.workflow_prefix = (staging, dict(self.product or {}), time.time())
+
+            def stop_clip(cycle_id):
+                result = encoder.stop()
+                if not result.get('success'):
+                    self.last_warning = result.get('error') or '流程錄影封存不完整'
+                return self.workflow_prefix
+
+            def finish_clip(cycle_id, clip, verdict, selected):
+                if not clip:
+                    return
+                if not selected:
+                    # Unselected clips remain in local staging for safe recovery.
+                    return
+                from capture_archive import save_capture
+                staging, product_snapshot, captured_at = clip
+                for path in sorted(staging.glob('*.mp4')):
+                    name = f'workflow_{cycle_id}_{path.name}'
+                    save_capture(EDGE_RECORD_DIR, Path(name).stem, product_snapshot, verdict=verdict, captured_at=captured_at)
+                    os.replace(path, EDGE_RECORD_DIR / name)
+                    from capture_archive import published
+                    published(EDGE_RECORD_DIR / name)
+
+            self.workflow_rec = WorkflowRecording(
+                options.get('mode', 'end'), int(options.get('seconds', 15)),
+                [verdict for verdict, key in (('PASS', 'pass'), ('FAIL', 'fail')) if options.get(key)],
+                start_clip, stop_clip, finish_clip)
+        io_cfg = cfg.get('workflow_io', {})
+        if io_cfg.get('enabled'):
+            from external_devices import DEVICE_PATH, make_client, resolve_device
+            from workflow_zlan import WorkflowIO
+            device_cfg = resolve_device(DEVICE_PATH, io_cfg)
+            self.workflow_io = WorkflowIO(make_client(device_cfg), device_cfg['start_di'],
+                                          device_cfg['pass_do'], device_cfg['fail_do'],
+                                          device_cfg['pulse_ms'], device_cfg.get('fail_seconds', 0))
+        last_output_cycle = None
+
         def record(cycle_id, status, event, meta, evidence):
+            nonlocal last_output_cycle
             if not self._storage_ok():
                 raise RuntimeError('儲存空間不足')
             meta = {**meta, 'product_id': pid, 'revision': revision,
-                    'product_name': (self.product or {}).get('serial', ''), 'event': event}
+                    'product_name': (self.product or {}).get('name', ''), 'product_serial': (self.product or {}).get('serial', ''),
+                    'archive_verdict': {'OK': 'PASS', 'INCOMPLETE': 'FAIL', 'INTERRUPTED': 'FAIL'}.get(status, status), 'event': event}
+            route = (meta.get('sop') or {}).get('routing')
+            if route:
+                meta['disposition'] = ('BYPASS_PASS' if route.get('action') == 'bypass' else 'INSPECTED_PASS') if status in ('OK', 'READY') else status
             raw = result = b''
             if evidence is not None:
                 source, annotated = evidence[0], evidence[1].copy()
                 cv2.rectangle(annotated, (0, 0), (annotated.shape[1], 76), (28, 28, 28), -1)
-                cv2.putText(annotated, 'PACKAGING: '+event, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, .6, (240,240,240), 1, cv2.LINE_AA)
+                cv2.putText(annotated, 'CYCLE: '+event, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, .6, (240,240,240), 1, cv2.LINE_AA)
                 raw, result = (_jpeg(img, self.cfg.snapshot_quality) for img in (source, annotated))
                 if not raw or not result:
                     raise RuntimeError('影像證據編碼失敗')
             journal.record(cycle_id, pid, status, event, meta, raw, result)
-        self.packaging = pc.PackagingCycle(self.engine, cfg, record)
+            if self.workflow_io:
+                if event == 'START':
+                    self.workflow_io.start_accepted()
+                verdict = None
+                if event == 'FINAL_VERIFIED' and io_cfg.get('result_at') == 'final_verified':
+                    verdict = 'PASS'
+                elif event == 'NG_REJECTED':
+                    verdict = 'FAIL'
+                elif event == 'REMOVED':
+                    verdict = 'PASS' if status == 'OK' else 'FAIL'
+                if verdict and cycle_id != last_output_cycle:
+                    last_output_cycle = cycle_id
+                    self.workflow_io.result(verdict)
+            if self.workflow_rec:
+                now = time.monotonic()
+                try:
+                    if event == 'START':
+                        self.workflow_rec.begin(cycle_id, now)
+                    elif event == 'REMOVED':
+                        self.workflow_rec.end(cycle_id, 'PASS' if status == 'OK' else 'FAIL', now)
+                    elif event == 'INTERRUPTED':
+                        self.workflow_rec.interrupt()
+                except Exception as exc:
+                    self.last_warning = f'流程錄影：{exc}'
+
+        self.packaging = pc.PackagingCycle(self.engine, cfg, record, external_start=self.workflow_io.consume_start if self.workflow_io else None)
         self.sop = self.packaging.summary()
 
     def _release_inference(self) -> None:
+        if self.workflow_io:
+            self.workflow_io.close()
+            self.workflow_io = None
+        self.trigger_io = None
+        self.di_cycle = None
+        self.trigger_capture = None
+        if self.workflow_rec:
+            try:
+                self.workflow_rec.interrupt()
+            except Exception as exc:
+                self.last_warning = f'流程錄影封存失敗：{exc}'
+            finally:
+                self.workflow_rec = None
+                self.workflow_encoder = None
+                self.workflow_frame = None
         if self.packaging:
-            self.packaging.interrupt('相機停止或設定變更，請清空工作區後重新開始')
+            self.packaging.interrupt('相機停止或設定變更，請清空檢測區後重新開始')
         self.packaging = None
         self.packaging_templates = {}
         if self.cache_mgr is not None:
@@ -1068,11 +1308,13 @@ class EdgeRuntime:
             self.last_warning = ''
             # Do not present stale frames/FPS from the previous camera session as live.
             self.latest_raw = None
+            self.display_event = self.display_frame = None
             self.latest_result = None
             self.latest_raw_jpeg = b''
             self.latest_result_jpeg = b''
             self.source_fps = 0.0
             self.infer_actual_fps = 0.0
+            self.last_inspection_ms = self.peak_inspection_ms = None
             self._fps_frames = 0
             self._infer_frames = 0
             self._fps_mark = time.monotonic()
@@ -1113,8 +1355,8 @@ class EdgeRuntime:
 
     @serialized_control
     def update_config(self, data: Dict[str, Any], restart: bool = False) -> Dict[str, Any]:
-        if self.packaging and self.packaging.cycle_id:
-            return {'success': False, 'code': 'inspection_active', 'error': '請先完成或中止本箱，再變更設定'}
+        if self.di_cycle or (self.packaging and self.packaging.cycle_id):
+            return {'success': False, 'code': 'inspection_active', 'error': '請先完成或中止本輪，再變更設定'}
         if getattr(self, 'inspection_active', lambda: False)():
             return {'success': False, 'code': 'inspection_active', 'error': '請先結束目前這件產品，再變更設定'}
         if self.status()['recording']:
@@ -1164,8 +1406,8 @@ class EdgeRuntime:
 
     @serialized_control
     def apply_definition(self, product_id):
-        if self.packaging and self.packaging.cycle_id:
-            return {'success': False, 'code': 'inspection_active', 'error': '請先完成或中止本箱，再套用設定'}
+        if self.di_cycle or (self.packaging and self.packaging.cycle_id):
+            return {'success': False, 'code': 'inspection_active', 'error': '請先完成或中止本輪，再套用設定'}
         if getattr(self, 'inspection_active', lambda: False)():
             return {'success': False, 'code': 'inspection_active', 'error': '請先結束目前這件產品，再套用設定'}
         if self.status()['recording']:
@@ -1200,7 +1442,7 @@ class EdgeRuntime:
             if req is None:
                 return
             self._definition_request = None
-            if (self.packaging and self.packaging.cycle_id) or getattr(self, 'inspection_active', lambda: False)():
+            if self.di_cycle or (self.packaging and self.packaging.cycle_id) or getattr(self, 'inspection_active', lambda: False)():
                 req['result'] = {'success': False, 'code': 'inspection_active', 'error': '請先結束目前工件，再套用流程'}
                 req['done'].set()
                 return
@@ -1209,6 +1451,7 @@ class EdgeRuntime:
                 self.cfg = req['cfg']
                 self.soft_rec.cfg = self.cfg
                 self._prepare_inference()
+                self.display_event = self.display_frame = None
                 self.latest_result = None
                 self.latest_result_jpeg = b''
                 self.last_infer_at = None
@@ -1230,11 +1473,98 @@ class EdgeRuntime:
             return cv2.rotate(frame, cv2.ROTATE_180)
         return frame
 
+    def _sequence_frame(self, frame, now):
+        io = self.trigger_io
+        if self.di_cycle is not None and self.di_cycle[0] != io.generation:
+            self.di_cycle = None
+            with self.lock:
+                self.last_infer_at = None
+                self.sop = self.engine.reset(reason='DI_DISCONNECTED')
+        if self.di_cycle is None:
+            token = io.claim()
+            if token is None:
+                return None
+            self.engine.reset(reason='DI_START')
+            self.engine.started_ts = self.engine.expected_since_ts = time.time()
+            self.di_cycle = (token, now)
+        token, start = self.di_cycle
+        vis, _, results, rules, sop = self._process_inference(frame)
+        if token != io.generation or self.stop_event.is_set():
+            self.di_cycle = None
+            with self.lock:
+                self.last_infer_at = None
+                self.sop = self.engine.reset(reason='DI_DISCONNECTED')
+            return None
+        if not sop or self.definition_pending or self.cache_mgr._db_version() != self.active_revision:
+            io.submit(token, False)
+            self.di_cycle = None
+            return None
+        if self.di_timeout and now-start >= self.di_timeout and not sop['alarm']['active']:
+            self.engine._raise_alarm('DI_TIMEOUT', 'ZLAN 整輪檢測逾時', now_ts=time.time())
+            sop = self.engine.summary()
+        failed = (sop['alarm']['active']
+                  or any(step['status']=='TIMEOUT' for step in sop['steps']))
+        passed = bool(sop['complete'] and not failed)
+        if failed or passed:
+            self.di_cycle = None
+            sop['di_result'] = 'PASS' if passed else 'FAIL'
+            if failed:
+                sop['complete'] = False
+            if io.submit(token, passed):
+                self._save_auto(frame, (vis, passed, results, rules, sop), True)
+        else:
+            sop['di_result'] = 'ACTIVE'
+            self._save_auto(frame, (vis, passed, results, rules, sop), False)
+        return vis, passed, results, rules, sop
+
+    def _triggered_frame(self, frame, now):
+        """Keep preview moving while holding the first frame of a latched DI event."""
+        io = self.trigger_io
+        if io.mode == 'feature':
+            result = io.frame(self,frame,now)
+            if result is not None and io.phase != 'ACTIVE' and io.last in ('PASS', 'FAIL'):
+                self._save_auto(frame, result, True)
+            elif result is not None and io.phase == 'ACTIVE':
+                self._save_auto(frame, result, False)
+            return result
+        if io.mode == 'sequence':
+            return self._sequence_frame(frame, now)
+        if self.trigger_capture is None:
+            token = io.claim()
+            if token is None:
+                return None
+            if io.mode == 'polling':
+                self.trigger_capture = (token, now + io.seconds, frame.copy())
+        if self.trigger_capture is not None:
+            token, due, frame = self.trigger_capture
+            if token != io.generation:
+                self.trigger_capture = None
+                return None
+            if now < due:
+                return None
+            self.trigger_capture = None
+        result = self._process_inference(frame)
+        if (self.definition_pending or self.stop_event.is_set() or
+                self.cache_mgr._db_version() != self.active_revision):
+            io.reset_input()
+            return None
+        if io.submit(token, result[1]):
+            self._save_auto(frame, result, True)
+        return result
+
+    def _save_auto(self, frame, result, final):
+        archive = getattr(self, 'auto_archive', None)
+        if archive and archive.cfg.get('auto_policy', 'off') != 'off':
+            try:
+                archive.automatic.capture(self, frame, result, final)
+            except Exception as exc:
+                archive.auto_error = str(exc)
+
     def _process_inference(self, frame: np.ndarray) -> Tuple[np.ndarray, bool, list, list, Any]:
         if self.cache_mgr is not None and hasattr(self.cache_mgr, '_db_version'):
             if self.cache_mgr._db_version() != self.active_revision:
                 if self.packaging and not self.definition_pending:
-                    self.packaging.interrupt('設定已變更，本箱已中止；請套用後重新開始')
+                    self.packaging.interrupt('設定已變更，本輪已中止；請套用後重新開始')
                 self.definition_pending = True
                 self.last_warning = '產品設定已更新，請套用後繼續檢測'
                 self.sop = None
@@ -1243,24 +1573,51 @@ class EdgeRuntime:
         if cache is None or not (cache.regions or cache.inspection_items):
             return frame, False, [], [], None
         prepared = self.base._prepare_frame(frame, self.product or {})
+        if self.engine:
+            cache = copy.copy(cache)
+            cache.sequence_engine = self.engine
         frame_pass, results, vis = self.base.vc.run_inference(
-            prepared, cache, method=self._method(), draw_vis=True,
+            prepared, cache, method=self._method(), draw_vis=True, draw_verdict=False,
         )
         rules = getattr(cache, 'last_rule_results', []) or []
+        if self.engine and self.engine.steps:
+            rules = self.engine.scoped_rules(rules)
         if self.packaging:
             gray = cv2.cvtColor(prepared, cv2.COLOR_BGR2GRAY)
             signals = {key: bool(self.base.vc._match_one_template(gray, *gray.shape, reg, self._method()).get('pass'))
                        for key, reg in self.packaging_templates.items()}
+            if self.workflow_rec:
+                self.workflow_frame = vis if vis is not None else prepared
             sop = self.packaging.update(signals, rules, (frame, vis if vis is not None else prepared))
+            if self.workflow_rec and self.workflow_encoder.active:
+                try:
+                    self.workflow_encoder.write(frame, self.workflow_frame)
+                    if not self._storage_ok():
+                        self.workflow_rec.interrupt()
+                        self.last_warning = '流程錄影因磁碟空間不足而停止'
+                    else:
+                        self.workflow_rec.tick(time.monotonic())
+                except Exception as exc:
+                    self.last_warning = f'流程錄影：{exc}'
             frame_pass = bool(sop.get('complete'))
             if vis is not None:
                 cv2.rectangle(vis, (0, 0), (vis.shape[1], 76), (28, 28, 28), -1)
-                label = 'PACKAGING: ' + sop['packaging']['state']
+                label = 'CYCLE: ' + sop['packaging']['state']
                 cv2.putText(vis, label, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, .65, (240, 240, 240), 1, cv2.LINE_AA)
         else:
             sop = self.engine.update(rules) if self.engine else None
+            if self.engine:
+                frame_pass = bool(sop and sop.get('complete'))
+        scoped = draw_current_step_results(prepared, results, rules, sop, cache)
+        if scoped is not None:
+            vis = scoped
+            if self.packaging:
+                cv2.rectangle(vis, (0, 0), (vis.shape[1], 76), (28, 28, 28), -1)
+                cv2.putText(vis, 'CYCLE: ' + sop['packaging']['state'], (10, 30), cv2.FONT_HERSHEY_SIMPLEX, .65, (240, 240, 240), 1, cv2.LINE_AA)
         if vis is None:
             vis = prepared.copy()
+        if any(r.get('reject') for r in results):
+            mark_ng(vis,results,sop)
         return vis, bool(frame_pass), results, rules, sop
 
     def _storage_ok(self) -> bool:
@@ -1298,6 +1655,18 @@ class EdgeRuntime:
                         backend.stop_recording()
                         self._bump_media_version()
                         self.last_warning = '相機中斷，錄影已停止並儲存'
+                    if self.trigger_io:
+                        if self.trigger_io.mode=='feature':
+                            if self.di_cycle and self.trigger_io.cfg['output']:
+                                self.workflow_io.result('FAIL')
+                            self.di_cycle = None
+                            self.trigger_io.reset_input()
+                        elif self.di_cycle is not None:
+                            self.trigger_io.submit(self.di_cycle[0], False)
+                            self.di_cycle = None
+                        else:
+                            self.trigger_io.reset_input()
+                        self.trigger_capture = None
                     if self.packaging:
                         self.packaging.interrupt()
                     if self.engine:
@@ -1330,14 +1699,26 @@ class EdgeRuntime:
                     self._fps_frames = 0
                     self._fps_mark = now
 
-                # Raw preview is updated for every received frame.
-                raw_jpg = _jpeg(frame, self.cfg.preview_quality)
+                # QTI rotates upstream. Keep the matching JPEG from the same queue entry.
+                # OpenCV fallback is encoded only when a viewer requests a frame.
+                raw_jpg = getattr(backend, 'preview_jpeg', b'') if self.actual_backend == 'qti' else b''
                 result_frame = self.latest_result
                 did_infer = False
-                if self.cache_mgr is not None and now >= next_infer:
+                inspection = None
+                if self.cache_mgr is not None and (now >= next_infer or
+                        (self.trigger_io and (self.trigger_io.mode == 'polling' or
+                         self.trigger_io.phase == 'PENDING' or (self.di_cycle and self.di_timeout
+                         and now-self.di_cycle[1] >= self.di_timeout)))):
                     next_infer = now + (1.0 / max(0.1, self.cfg.infer_fps))
-                    result_frame, frame_pass, results, rules, sop = self._process_inference(frame)
-                    result_jpg = _jpeg(result_frame, self.cfg.preview_quality)
+                    infer_start = time.perf_counter()
+                    inspection = self._triggered_frame(frame, now) if self.trigger_io else self._process_inference(frame)
+                if inspection is not None:
+                    result_frame, frame_pass, results, rules, sop = inspection
+                    try:
+                        self.score_review.capture(self,results,rules,sop)
+                    except Exception as exc:
+                        self.last_warning = 'Score review: '+str(exc)
+                    duration_ms = round((time.perf_counter()-infer_start)*1000, 2)
                     self._infer_frames += 1
                     if now - self._infer_mark >= 2.0:
                         self.infer_actual_fps = self._infer_frames / max(0.001, now - self._infer_mark)
@@ -1349,8 +1730,16 @@ class EdgeRuntime:
                         else 'PASS' if frame_pass else 'RUNNING'
                     )
                     with self.lock:
+                        try:
+                            self._remember_display(result_frame, frame_pass, sop, rules, results)
+                        except Exception as exc:
+                            self.display_event = self.display_frame = None
+                            self.last_warning = 'Display: ' + str(exc)
                         self.latest_result = result_frame
-                        self.latest_result_jpeg = result_jpg
+                        self.latest_result_jpeg = b''
+                        self._result_seq = self.frame_seq + 1
+                        self.last_inspection_ms = duration_ms
+                        self.peak_inspection_ms = max(self.peak_inspection_ms or 0, duration_ms)
                         self.frame_pass = frame_pass
                         self.results = results
                         self.rules = rules
@@ -1364,6 +1753,7 @@ class EdgeRuntime:
                     with self.lock:
                         self.latest_result = frame
                         self.latest_result_jpeg = raw_jpg
+                        self._result_seq = self.frame_seq + 1
                         self.verdict = 'PREVIEW'
 
                 if self.definition_pending and self.soft_rec.active and self.soft_rec.mode == 'result':
@@ -1463,6 +1853,12 @@ class EdgeRuntime:
             cache = self.cache_mgr.get() if self.cache_mgr else None
             ready = bool(cache and (getattr(cache, 'regions', []) or getattr(cache, 'inspection_items', []))) and not self.definition_pending
             result_fresh = fresh and self.last_infer_at is not None and time.time() - self.last_infer_at < max(3, 2 / max(.1, self.cfg.infer_fps))
+            if self.trigger_io:
+                io_status = self.trigger_io.status()
+                result_fresh = (result_fresh and io_status['connected']
+                                and io_status['phase'] != 'PENDING' and (io_status['phase'] != 'BUSY' or self.trigger_io.mode=='sequence')
+                                and (self.trigger_io.mode != 'polling' or time.time()-self.last_infer_at < 1))
+
             return {
                 'inference_ready': ready and result_fresh,
                 'definition_pending': self.definition_pending,
@@ -1487,34 +1883,140 @@ class EdgeRuntime:
                 'product': self.product,
                 'product_id': self.cfg.product_id,
                 'verdict': self.verdict,
-                'frame_pass': self.frame_pass,
-                'results': self.results,
-                'rules': self.rules,
+                'frame_pass': self.frame_pass if not self.trigger_io or result_fresh else None,
+                'results': self.results if not self.trigger_io or result_fresh else [],
+                'rules': self.rules if not self.trigger_io or result_fresh else [],
                 'sop': self.sop,
                 'packaging': (self.sop or {}).get('packaging') if self.packaging else None,
                 'recording': recording,
+                'workflow_recording': bool(self.workflow_encoder and self.workflow_encoder.active),
+                'display_event': self._display_status() if fresh and not self.definition_pending else None,
+                'workflow_io': self.workflow_io.status() if self.workflow_io else None,
+                'feature_cycle': io_status if self.trigger_io and self.trigger_io.mode=='feature' else None,
                 'record_path': (str(self.soft_rec.path) if self.soft_rec.active and self.soft_rec.path else str(backend_status.get('record_path') or '')),
                 'media_version': self.media_version,
-                'has_raw': bool(self.latest_raw_jpeg) and fresh,
-                'has_result': bool(self.latest_result_jpeg) and result_fresh and not self.definition_pending,
+                'has_raw': self.latest_raw is not None and fresh,
+                'has_result': self.latest_result is not None and result_fresh and not self.definition_pending,
                 **storage,
                 **(self.soft_rec.status(storage.get('storage_free_mb'), storage.get('storage_reserve_mb', 0))
                    if not backend_status.get('recording') else {'recording_encoder': 'QTI H.264', 'recording_segments': 1}),
             }
 
-    def jpeg(self, mode: str = 'result') -> bytes:
+    def _remember_display(self, image, passed, sop, rules, results):
+        # Called under the runtime lock. Keep one published frame, never encode in inference.
+        io = self.trigger_io
+        mode = io.mode if io else None
+        sop = sop or {}
+        pack = sop.get('packaging') or {}
+        if sop.get('correction') and sop.get('di_result') not in ('PASS','FAIL'):
+            self.display_event = self.display_frame = None
+            return
+        if mode in ('polling', 'sequence', 'feature'):
+            if (mode == 'sequence' and sop.get('di_result') not in ('PASS', 'FAIL')
+                    or mode == 'feature' and io.phase == 'ACTIVE'):
+                self.display_event = self.display_frame = None
+                return
+            cycle = io.number if mode == 'feature' else io.sequence
+        elif pack:
+            cycle = pack.get('cycle_id')
+            if pack.get('state')=='REJECTED':
+                if self.display_event and self.display_event['cycle']==cycle and self.display_event['verdict']=='FAIL':
+                    return
+                passed=False
+            elif pack.get('state') == 'READY_TO_REMOVE' and not pack.get('pause_reason'):
+                if self.display_event and self.display_event['cycle'] == cycle:
+                    return
+                passed = True
+            elif pack.get('state') == 'WAIT_READY':
+                old = (self.sop or {}).get('packaging') or {}
+                if not old.get('cycle_id') or pack.get('last_result') != 'INCOMPLETE':
+                    return
+                cycle, passed = old['cycle_id'], False
+            else:
+                self.display_event = self.display_frame = None
+                return
+        elif not io and sop.get('enabled') and len(sop.get('steps') or []) > 1:
+            passed = bool(sop.get('complete') and not (sop.get('alarm') or {}).get('active'))
+            if not passed and not (sop.get('alarm') or {}).get('active'):
+                self.display_event = self.display_frame = None
+                return
+            cycle = sop.get('started_at')
+            if (self.display_event and self.display_event['cycle'] == cycle and
+                    (self.display_event['verdict'] == 'PASS') == passed):
+                return
+        else:
+            self.display_event = self.display_frame = None
+            return
+        route = sop.get('routing') or next((r['routing'] for r in rules if r.get('routing')), {})
+        self.display_event = dict(key=str(time.time_ns()), cycle=cycle,
+                                  verdict='PASS' if passed else 'FAIL',
+                                  bypass=bool(passed and route.get('action') == 'bypass'))
+        self.display_frame = (image, results, rules, sop, time.monotonic())
+
+    def _display_status(self):
+        if self.display_event and self.display_frame and self.last_infer_at:
+            age = time.monotonic() - self.display_frame[-1]
+            if age < 120:
+                return dict(self.display_event, age=round(age, 3))
+        return None
+
+    def display_jpeg(self, key):
         with self.lock:
-            if str(mode).lower() == 'raw':
-                return bytes(self.latest_raw_jpeg)
-            return bytes(self.latest_result_jpeg or self.latest_raw_jpeg)
+            event = self._display_status()
+            if not event or event['key'] != key or self.definition_pending or self.status_text != 'LIVE':
+                return b''
+            if self.trigger_io and self.trigger_io.phase in ('PENDING', 'BUSY', 'ACTIVE'):
+                return b''
+            image, results, rules, sop, _ = self.display_frame
+            quality = self.cfg.preview_quality
+        # Completed multi-step previews have no cursor. Annotate only the last completed step.
+        if (sop.get('complete') and len(sop.get('steps') or []) > 1 and not event['bypass']):
+            step = next((x for x in reversed(sop['steps']) if x.get('status') == 'DONE'), None)
+            if step:
+                drawn = draw_current_step_results(image, results, rules,
+                    dict(sop, complete=False, current_step_id=step.get('id')), None)
+                if drawn is not None:
+                    image = drawn
+        return _jpeg(image, quality)
+
+    def _preview_raw(self, mode):
+        if mode == 'monitor' and self.trigger_io and self.trigger_io.mode in ('polling', 'sequence', 'feature'):
+            # A separate overlay owns the terminal image. Keep the underlying video live.
+            if self.display_event or self.trigger_io.phase not in ('BUSY', 'ACTIVE'):
+                return True
+        return (str(mode).lower() == 'raw' or self.latest_result is None or self.latest_result is self.latest_raw or
+                (self.trigger_io is not None and self.trigger_io.mode in ('polling','sequence','feature')
+                 and (self.trigger_io.phase == 'PENDING' or not self.last_infer_at or
+                      time.time()-self.last_infer_at > (1 if self.trigger_io.mode=='polling' else 3))))
+
+    def _preview(self, mode):
+        # Serialize viewers, never hold the capture lock during JPEG compression.
+        with self._preview_lock:
+            with self.lock:
+                raw = self._preview_raw(mode)
+                if raw and self.actual_backend=='qti' and hasattr(self.backend,'preview_until'):
+                    self.backend.preview_until = time.monotonic_ns()+2_000_000_000
+                key = 'latest_raw' if raw else 'latest_result'
+                seq = self.frame_seq if raw else self._result_seq
+                frame = getattr(self,key)
+                data = getattr(self,key+'_jpeg')
+                quality = self.cfg.preview_quality
+                if data or frame is None:
+                    return seq, data
+            data = _jpeg(frame,quality)
+            with self.lock:
+                if getattr(self,key) is frame:
+                    setattr(self,key+'_jpeg',data)
+            return seq,data
+
+    def jpeg(self, mode: str = 'result') -> bytes:
+        return self._preview(mode)[1]
 
     def wait_jpeg(self, after_seq: int, mode: str = 'result', timeout: float = 2.0) -> Tuple[int, bytes]:
         with self.frame_cond:
-            if self.frame_seq <= after_seq:
-                self.frame_cond.wait(timeout=timeout)
-            seq = self.frame_seq
-            data = self.latest_raw_jpeg if str(mode).lower() == 'raw' else (self.latest_result_jpeg or self.latest_raw_jpeg)
-            return seq, bytes(data)
+            self.frame_cond.wait_for(lambda: (self.frame_seq if self._preview_raw(mode)
+                                             else self._result_seq) > after_seq, timeout)
+        return self._preview(mode)
 
     def snapshot(self, mode: str = 'result') -> Dict[str, Any]:
         mode = str(mode or 'result').lower()
@@ -1524,6 +2026,7 @@ class EdgeRuntime:
         if not self._storage_ok():
             return {'success': False, 'error': '儲存空間不足'}
         with self.lock:
+            capture_product = dict(self.product or {})
             if mode == 'raw':
                 frame = self.latest_raw.copy() if self.latest_raw is not None else None
             else:
@@ -1534,7 +2037,13 @@ class EdgeRuntime:
         data = _jpeg(frame, self.cfg.snapshot_quality)
         name = f'{mode}_{_timestamp()}.jpg'
         path = EDGE_PHOTO_DIR / name
-        path.write_bytes(data)
+        from capture_archive import save_capture
+        save_capture(EDGE_PHOTO_DIR, path.stem, capture_product)
+        pending = path.with_suffix('.jpg.part')
+        pending.write_bytes(data)
+        pending.replace(path)
+        from capture_archive import published
+        published(path)
         version = self._bump_media_version()
         return {'success': True, 'path': f'photos/{name}', 'size': path.stat().st_size, 'media_version': version}
 
@@ -1561,23 +2070,31 @@ class EdgeRuntime:
             frame = src.copy() if src is not None else None
         if backend is None:
             return {'success': False, 'error': 'runtime not running'}
+        from capture_archive import save_capture
+        capture_product = dict(self.product or {})
         path = EDGE_RECORD_DIR / f'rec_{_timestamp()}.mp4'
         # QTI encodes raw sensor frames in hardware. Result-overlay recording uses
         # the software path because the overlay is produced after CPU inference.
         if backend.hardware_recording and mode == 'raw':
+            save_capture(EDGE_RECORD_DIR, path.stem, capture_product)
             ok, msg = backend.start_recording(path)
             if ok:
                 self.recording_started_at = time.time()
                 self.soft_rec.error = ''
                 self.last_warning = ''
             version = self._bump_media_version() if ok else self.media_version
-            return {'success': ok, 'path': f'recordings/{path.name}' if ok else '', 'mode': mode, 'hardware': True, 'error': '' if ok else msg, 'media_version': version}
+            return {'success': ok, 'path': f'recordings/{path.name}.part' if ok else '', 'mode': mode, 'hardware': True, 'error': '' if ok else msg, 'media_version': version}
         if frame is None:
             return {'success': False, 'error': 'no frame available'}
         # The independent recorder schedules frames at configured output FPS.
         # Camera/inference rates no longer determine the container time base.
         ok, actual = self.soft_rec.start(frame, path, mode)
         if ok:
+            try:
+                save_capture(EDGE_RECORD_DIR, self.soft_rec.prefix, capture_product)
+            except Exception:
+                self.soft_rec.stop()
+                raise
             self.recording_started_at = self.soft_rec.started_at
             self.last_warning = ''
         actual_path = Path(actual) if ok else None
@@ -1619,6 +2136,9 @@ class EdgeRuntime:
         with self.lock:
             if not self.engine:
                 return None
+            if self.trigger_io and self.trigger_io.mode in ('sequence','feature'):
+                return self.sop
+            self.display_event = self.display_frame = None
             self.sop = self.engine.reset(reason='EDGE_API_RESET')
             self.verdict = 'WAIT'
             return self.sop
@@ -1627,6 +2147,11 @@ class EdgeRuntime:
         with self.lock:
             if not self.engine:
                 return None
+            if self.trigger_io and self.trigger_io.mode=='feature':
+                self.trigger_io.request('finish')
+                return self.sop
+            if self.trigger_io and self.trigger_io.mode == 'sequence' and not self.di_cycle:
+                return self.sop
             self.sop = self.engine.finish()
             return self.sop
 
@@ -1634,6 +2159,16 @@ class EdgeRuntime:
         with self.lock:
             if not self.engine:
                 return None
+            if self.engine.correction and not self.packaging and (not self.trigger_io or self.di_cycle):
+                self.sop = self.engine.acknowledge_alarm()
+                return self.sop
+            if self.trigger_io and self.trigger_io.mode in ('sequence','feature'):
+                if self.di_cycle:
+                    return self.sop
+                # Acknowledging an alarm must not change a result already sent to the PLC.
+                if self.sop:
+                    self.sop = {**self.sop, 'alarm': {**self.sop.get('alarm', {}), 'active': False}}
+                return self.sop
             self.sop = self.engine.acknowledge_alarm()
             return self.sop
 
@@ -1652,7 +2187,7 @@ class EdgeRuntime:
             if not root.exists():
                 return out
             for p in sorted(root.iterdir(), key=lambda x: x.stat().st_mtime if x.exists() else 0, reverse=True):
-                if not p.is_file() or p.suffix == '.csv':
+                if p.suffix == '.csv' or p.name.endswith('.archive.json') or not p.is_file():
                     continue
                 try:
                     st = p.stat()

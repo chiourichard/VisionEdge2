@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VisionEdge · 檢測流程設定</title>
+<link rel="stylesheet" href="/static/structured_flow.css?v=correction1"><style>header{flex-wrap:wrap;height:auto}header select[data-i18n-language]{width:auto;max-width:135px}header nav{flex-wrap:wrap}.sample-actions button,.canvas-head button{white-space:normal}.canvas-head,.sample-heading,.sample-pages{flex-wrap:wrap}#inspector select{max-width:100%}#triggerOptions{padding:12px;background:#f2f8f9;border-radius:12px;margin-bottom:16px;border:1px solid #cedfe3}
+.trigger-block{padding:12px 0;border-top:1px solid #cbdde2}.trigger-block b{color:#00766d}
+#triggerOptions select{width:100%;min-width:0}#triggerOptions .help{margin:6px 0;line-height:1.5}
+</style></head><body>
+<header><strong>VisionEdge</strong><nav><a data-page="/edge">即時檢測</a><a data-page="/template-studio">取像與樣板</a><b>檢測流程設定</b><a data-page="/camera-settings">相機設定</a></nav><select data-i18n-language aria-label="Language" onchange="VisionEdgeI18n.setLanguage(this.value)"><option value="zh-Hant">繁體中文</option><option value="zh-Hans">简体中文</option><option value="en">English</option><option value="es">Español</option></select><span id="dirty"></span><button id="reload">重新載入</button><button id="save" class="primary">儲存並套用</button></header>
+<main><section class="intro"><h1>檢測流程設定</h1><p>在路徑中直接新增檢查；需要不同處理時，再插入條件分流。</p></section>
+<section class="setup"><label>目前設定<select id="product"><option value="">請選擇設定</option></select></label><label>執行方式<select id="mode"><option value="single">單張檢查 · 同一畫面判定</option><option value="sequence">順序檢測 · 依步驟完成</option></select></label><button id="create">＋ 建立設定</button><button id="settings">流程與觸發設定</button><button id="imageTest">圖片試跑</button><button id="sequenceTest">序列試跑</button></section>
+<div id="migration" class="notice" hidden></div><div id="status" role="status">請選擇設定</div>
+<section class="layout"><section class="canvas-panel"><div class="canvas-head"><b>流程路徑</b><span>每個檢查只屬於所在路徑</span><button id="expand">全部展開</button><button id="collapse">收合分支</button></div><div id="tree" class="canvas"></div></section><aside id="inspector" aria-label="所選節點設定"><h2>選擇一個節點</h2><p>點選檢查或「設定條件」，在這裡編輯。</p></aside></section>
+<section id="testPanel" hidden><h2>試跑結果</h2><p>使用已儲存版本；不操作相機、不發送 I/O、不寫入現場履歷。</p><div id="testOutput"></div></section></main>
+<dialog id="insertDialog"><h2>在此位置新增</h2><p id="insertLocation"></p><div class="actions"><button data-add="check">檢查</button><button data-add="switch">條件分流</button><button data-add="bypass">免檢放行並結束</button><button data-add="paste" id="paste">貼上獨立副本</button><button id="cancelInsert">取消</button></div></dialog>
+<dialog id="newDialog"><h2>建立檢測設定</h2><label>名稱／識別碼<input id="newName" maxlength="100"></label><div class="actions"><button id="confirmCreate" class="primary">建立</button><button id="cancelCreate">取消</button></div></dialog>
+<input type="file" id="imageFile" accept="image/png,image/jpeg" hidden><input type="file" id="sequenceFiles" accept="image/png,image/jpeg" multiple hidden>
+<dialog id="samplePicker" aria-labelledby="samplePickerTitle">
+ <div class="sample-heading"><h2 id="samplePickerTitle">加入辨識樣板</h2><button type="button" id="closeSamplePicker">完成</button></div>
+ <div class="sample-filters">
+  <label>搜尋樣板<input id="samplePickerSearch" type="search" placeholder="輸入樣板名稱"></label>
+  <label>來源產品<select id="samplePickerProduct"></select></label>
+ </div>
+ <p id="samplePickerCount" class="help" aria-live="polite"></p>
+ <div id="samplePickerList" class="sample-list"></div>
+ <div id="samplePickerPages"></div>
+ <p id="samplePickerFeedback" class="help" role="status"></p>
+</dialog>
+<script src="/static/visionedge_i18n.js?v=correction1"></script>
+<script src="/static/structured_flow.js?v=correction1"></script></body></html>

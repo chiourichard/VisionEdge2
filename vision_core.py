@@ -318,6 +318,13 @@ def load_runtime_inspection_items(db_path: str, product_id: int) -> List[Dict]:
             WHERE product_id=? AND enabled=1
             ORDER BY sort_order, id
         ''', (product_id,)).fetchall()
+        from conditional_flow import load as load_routes
+        from structured_flow import walk
+        tree=load_routes(conn,product_id)
+        # Intern identical encoded templates only for this definition load.
+        decoded = {}
+        policies={n['step_no']: n.get('ng_policy','legacy') for n in walk(tree.get('nodes',[])) if n['type']=='check'}
+        limits={n['step_no']: n.get('miss_limit',0) for n in walk(tree.get('nodes',[])) if n['type']=='check'}
         out = []
         for item in items:
             samples = conn.execute('''
@@ -333,8 +340,12 @@ def load_runtime_inspection_items(db_path: str, product_id: int) -> List[Dict]:
                 if not d.get('template_b64'):
                     continue
                 try:
-                    tpl_bgr = b64_to_cv2(d['template_b64'])
-                    tpl_gray = cv2.cvtColor(tpl_bgr, cv2.COLOR_BGR2GRAY)
+                    encoded = d['template_b64']
+                    tpl_gray = decoded.get(encoded)
+                    if tpl_gray is None:
+                        tpl_bgr = b64_to_cv2(encoded)
+                        tpl_gray = cv2.cvtColor(tpl_bgr, cv2.COLOR_BGR2GRAY)
+                        decoded[encoded] = tpl_gray
                     d['tpl_gray'] = tpl_gray
                     d['th'] = tpl_gray.shape[0]
                     d['tw'] = tpl_gray.shape[1]
@@ -345,6 +356,8 @@ def load_runtime_inspection_items(db_path: str, product_id: int) -> List[Dict]:
                 out.append({
                     'id': item['id'],
                     'name': item['name'],
+                    'ng_policy': policies.get(int(item['step_no']),'legacy'),
+                    'miss_limit': limits.get(int(item['step_no']),0),
                     'logic_mode': _clean_logic_mode(item['logic_mode']),
                     'sort_order': int(item['sort_order'] or 0),
                     'step_no': int(item['step_no'] or (item['sort_order'] or 0) + 1),
@@ -437,7 +450,9 @@ class SopFlowEngine:
     def reset(self, reason: str = 'MANUAL', now_ts: Optional[float] = None) -> Dict:
         with getattr(self, '_lock', threading.RLock()):
             now = float(now_ts) if now_ts is not None else time.time()
+            self.miss_streak = (None,0)
             self.session_id = uuid.uuid4().hex[:12]
+            self.correction = None
             self.reset_reason = reason
             self.created_ts = now
             self.started_ts: Optional[float] = None
@@ -497,7 +512,10 @@ class SopFlowEngine:
     def interrupt(self, reason: str = 'SOURCE_INTERRUPTED') -> Dict:
         """Clear partial detections after a stream gap without losing DONE steps."""
         with self._lock:
+            self.miss_streak = (None,0)
             self.last_frame_ts = None
+            if self.correction:
+                self.correction = dict(self.correction, can_ack=False, invalid=True)
             for st in self.steps:
                 if st['status'] == 'DETECTING':
                     st['status'] = 'PENDING'
@@ -511,6 +529,14 @@ class SopFlowEngine:
 
     def acknowledge_alarm(self) -> Dict:
         with self._lock:
+            if self.correction:
+                if self.correction['can_ack']:
+                    self.correction = None
+                    self._set_state('RUNNING')
+                return self.summary()
+            if self.alarm.get('code')=='STEP_MISS' or self.alarm.get('terminal'):
+                return self.summary()
+            self.miss_streak = (None,0)
             self.alarm = {
                 'active': False, 'code': '', 'message': '',
                 'step_id': 0, 'step_name': '', 'ts': 0.0,
@@ -534,9 +560,10 @@ class SopFlowEngine:
         step: Optional[Dict] = None,
         now_ts: Optional[float] = None,
     ):
-        if self.alarm.get('active') and self.config.get('alarm_latch', True):
+        if self.alarm.get('terminal') or (self.alarm.get('active') and self.config.get('alarm_latch', True)):
             return
         now = float(now_ts) if now_ts is not None else self.clock_ts
+        self.correction = None
         self.alarm_seq += 1
         self.alarm = {
             'active': True,
@@ -587,6 +614,98 @@ class SopFlowEngine:
         # matched label is the safest backward-compatible positive evidence.
         return bool(rule.get('pass')) and bool(rule.get('matched'))
 
+    def sample_scope(self, selected=None):
+        # Snapshot before evaluation. Advancing the cursor never reuses the same frame.
+        with self._lock:
+            steps = self.steps
+            if not steps and selected:
+                # Legacy branches select and evaluate their first step in the same frame.
+                steps = [dict(id=c['id'], required=c.get('required', True), status='PENDING',
+                              step_no=c['step_no']) for c in selected]
+            idx = next((i for i,x in enumerate(steps) if x['required'] and x['status'] != 'DONE'), None)
+            strict = self.config.get('strict_order', True)
+            final = getattr(self,'final_checks',()) if self._is_complete() else ()
+            scope = {}
+            for i,x in enumerate(steps):
+                if x['step_no'] in final:
+                    scope[x['id']] = 'check'
+                elif x['status']=='DONE' and x.get('latch_when_done',True):
+                    continue
+                elif not strict or i==idx:
+                    scope[x['id']] = 'check'
+                elif x['status']=='DONE' and x['required']:
+                    # An explicitly non-latching check may lose OK evidence.
+                    # It cannot raise NG while a different step is current.
+                    scope[x['id']] = 'watch'
+                elif idx is not None and i>idx and x['required'] and self.config.get('alarm_on_skip',True):
+                    scope[x['id']] = 'watch'
+            return scope
+
+    def scoped_rules(self, rules):
+        # Also enforce scope for callers that supply already-evaluated groups.
+        scope = self.sample_scope()
+        result = []
+        for r in rules or ():
+            if r.get('id') is None:
+                if r.get('group_type')=='routing':
+                    result.append(r)
+                continue
+            kind = scope.get(int(r['id']))
+            if kind=='check':
+                result.append(r)
+            elif kind=='watch':
+                ok = [x for x in r.get('items',[]) if _clean_sample_role(x.get('sample_role'))!='NG']
+                hit = bool(r.get('pass'))
+                if r.get('hard_reject'):
+                    test = all if r.get('logic_mode')=='ALL' else any
+                    hit = bool(ok) and test(x.get('matched') for x in ok)
+                result.append({**r,'pass':hit,'items':ok,'hard_reject':False,
+                               'matched':r.get('matched') if hit and not r.get('hard_reject') else None,
+                               'watch_only':True})
+        return result
+
+    def _wait_for_correction(self, now, expected, ids, hits, manual, invalid=False):
+        # Corrections are live, never a completed or rejected cycle.
+        prev = self.correction or {}
+        manual = manual or prev.get('manual',False)
+        self.miss_streak = (None,0)
+        for st in self.steps:
+            st.update(out_of_order_hits=0,out_of_order_hold_ms=0.)
+            if st['status']=='DETECTING':
+                st.update(status='PENDING',consecutive_hits=0,hold_ms_acc=0.,first_seen_ts=0.,
+                          matched_label='',last_score=0.)
+        self.correction = dict(manual=manual,can_ack=manual and not ids and not invalid,
+                               invalid=invalid,ng_hits=hits,ng_step_ids=sorted(ids),
+                               step_id=hits[0]['step_id'] if hits else min(ids) if ids else prev.get('step_id'),
+                               affected=sorted(set(prev.get('affected',())) | ids))
+        self._set_state('CORRECTING')
+        self._check_step_timeout(expected,now)
+        return self.summary(now)
+
+    def _check_step_timeout(self, expected_idx, now):
+        if (
+            expected_idx is not None
+            and self.started_ts is not None
+            and self.config.get('alarm_on_timeout', True)
+        ):
+            exp = self.steps[expected_idx]
+            cfg = self.steps_cfg[expected_idx]
+            timeout = max(0.0, float(cfg.get('timeout_sec') or 0))
+            if (
+                timeout > 0
+                and now - (self.expected_since_ts or self.started_ts) >= timeout
+                and exp['status'] != 'DONE'
+            ):
+                exp['status'] = 'TIMEOUT'
+                if cfg.get('alarm_if_missing', True) or self.correction:
+                    self._raise_alarm(
+                        'STEP_TIMEOUT',
+                        f"步驟逾時：第 {expected_idx+1} 步",
+                        exp,
+                        now_ts=now,
+                    )
+
+
     def update(self, rules: List[Dict], now_ts: Optional[float] = None) -> Dict:
         """Update state from one frame; now_ts uses the source/video timeline."""
         with self._lock:
@@ -605,7 +724,7 @@ class SopFlowEngine:
 
             by_id = {
                 int(r.get('id')): r
-                for r in (rules or [])
+                for r in self.scoped_rules(rules)
                 if r.get('id') is not None
             }
             detected_by_id = {
@@ -623,17 +742,71 @@ class SopFlowEngine:
 
             expected_idx = self._current_expected_index()
             later_hit = None
+            if self.alarm.get('terminal'):
+                return self.summary(now)
+            if self.correction:
+                # A missing rule, unusable ROI or missing sample cannot clear an NG.
+                expected_samples = {c['id']:len(c.get('samples',())) for c in self.steps_cfg}
+                invalid = False
+                for rid in self.correction['affected']:
+                    samples = by_id.get(rid,{}).get('items') or []
+                    if (not samples or len(samples)<expected_samples.get(rid,0)
+                            or any(x.get('error') or x.get('score') is None for x in samples)):
+                        invalid = True
+                if not hard_reject_rules and (invalid or self.correction['manual']):
+                    return self._wait_for_correction(now,expected_idx,set(),[],False,invalid)
+                if not hard_reject_rules:
+                    self.correction = None
+                    self._set_state('RUNNING')
+                    self._check_step_timeout(expected_idx,now)
+                    if self.alarm['active']:
+                        return self.summary(now)
+            # Only the current required check may reject for missing OK evidence.
+            # A frame matching OK but still accumulating hold time is not a miss.
+            if self.alarm.get('code')=='STEP_MISS':
+                self._set_state('ALARM')
+                return self.summary(now)
+            prev_id,count=self.miss_streak
+            self.miss_streak=(None,0)
+            if expected_idx is not None and not self.alarm['active'] and not hard_reject_rules:
+                current=self.steps[expected_idx]
+                limit=self.steps_cfg[expected_idx].get('miss_limit',0)
+                rule=by_id.get(current['id'])
+                if limit and current['required'] and rule and not rule.get('pass'):
+                    samples=rule.get('items') or []
+                    if samples and all(not x.get('error') and x.get('score') is not None for x in samples):
+                        count=count+1 if current['id']==prev_id else 1
+                        self.miss_streak=(current['id'],count)
+                        if count>=limit:
+                            self._raise_alarm('STEP_MISS','OK 樣板未符合',current,now_ts=now)
+                            return self.summary(now)
 
             # Explicit NG template matches are alarms, not SOP completion evidence.
             if hard_reject_rules:
-                bad = hard_reject_rules[0]
-                bad_step = next((s for s in self.steps if s['id'] == int(bad.get('id') or 0)), None)
-                self._raise_alarm(
-                    'VISUAL_NG',
-                    f"NG 樣板命中：{bad.get('name') or (bad_step or {}).get('name') or 'Unknown step'}",
-                    bad_step,
-                    now_ts=now,
-                )
+                bad_ids = {int(r['id']) for r in hard_reject_rules}
+                hits = []
+                for i,st in enumerate(self.steps,1):
+                    if st['id'] not in bad_ids:
+                        continue
+                    rule = by_id[st['id']]
+                    for x in rule.get('items', []):
+                        if x.get('reject') or (_clean_sample_role(x.get('sample_role'))=='NG' and x.get('matched')):
+                            hits.append(dict(step=i, step_id=st['id'], sample_id=x.get('sample_id'),
+                                             name=x.get('sample_name') or str(x.get('label') or '').split('[NG] ')[-1],
+                                             score=x.get('score'), threshold=x.get('threshold')))
+                bad_step = next(st for st in self.steps if st['id'] in bad_ids)
+                msg = 'NG 樣板命中：' + (' / '.join(
+                    '#{} · {}{}'.format(h['step'], h['name'], ' · {:.4f}'.format(h['score'])
+                        if isinstance(h['score'],(float,int)) else '') for h in hits[:3]) or bad_step['name'])
+                modes={c.get('ng_policy','legacy') for c in self.steps_cfg if c['id'] in bad_ids}
+                if not self.alarm['active'] and modes and modes <= {'manual','auto'}:
+                    return self._wait_for_correction(now,expected_idx,bad_ids,hits,'manual' in modes)
+                self._raise_alarm('VISUAL_NG',msg,bad_step,now_ts=now)
+                if 'fail' in modes and self.alarm.get('code')=='VISUAL_NG':
+                    self.alarm['terminal']=True
+                if self.alarm.get('code')=='VISUAL_NG' and self.alarm.get('ts')==now:
+                    self.alarm.update(ng_hits=hits, ng_step_ids=sorted(bad_ids))
+                return self.summary(now)
 
             for i, st in enumerate(self.steps):
                 cfg = self.steps_cfg[i]
@@ -651,8 +824,12 @@ class SopFlowEngine:
                     and expected_idx is not None
                     and i > expected_idx
                     and st['required']
-                    and not bool(cfg.get('allow_out_of_order'))
+
                 )
+
+                if is_blocked_later_required and not self.config.get('alarm_on_skip', True):
+                    # Ordered waiting never banks evidence for a later step.
+                    continue
 
                 if detected:
                     st['last_seen_ts'] = now
@@ -670,7 +847,8 @@ class SopFlowEngine:
                             st['out_of_order_hits'] >= min_hits
                             and st['out_of_order_hold_ms'] >= hold_ms
                         ):
-                            later_hit = st
+                            if later_hit is None:
+                                later_hit = i
                         continue
 
                     st['out_of_order_hits'] = 0
@@ -706,38 +884,18 @@ class SopFlowEngine:
                         st['hold_ms_acc'] = 0.0
                         st['first_seen_ts'] = 0.0
 
-            if later_hit and self.config.get('alarm_on_skip', True):
+            if later_hit is not None and self.config.get('alarm_on_skip', True):
                 exp = self.steps[expected_idx] if expected_idx is not None else None
                 if exp and exp['status'] != 'DONE' and self.steps_cfg[expected_idx].get('alarm_if_missing', True):
                     self._raise_alarm(
                         'STEP_SKIPPED',
-                        f"步驟遺漏：請先完成 [{exp['step_no']}] {exp['name']}",
+                        f"跳步警報：第 {expected_idx+1} 步未完成，第 {later_hit+1} 步提前符合",
                         exp,
                         now_ts=now,
                     )
 
             expected_idx = self._current_expected_index()
-            if (
-                expected_idx is not None
-                and self.started_ts is not None
-                and self.config.get('alarm_on_timeout', True)
-            ):
-                exp = self.steps[expected_idx]
-                cfg = self.steps_cfg[expected_idx]
-                timeout = max(0.0, float(cfg.get('timeout_sec') or 0))
-                if (
-                    timeout > 0
-                    and now - (self.expected_since_ts or self.started_ts) >= timeout
-                    and exp['status'] != 'DONE'
-                ):
-                    exp['status'] = 'TIMEOUT'
-                    if cfg.get('alarm_if_missing', True):
-                        self._raise_alarm(
-                            'STEP_TIMEOUT',
-                            f"步驟逾時：[{exp['step_no']}] {exp['name']}",
-                            exp,
-                            now_ts=now,
-                        )
+            self._check_step_timeout(expected_idx,now)
 
             if self._is_complete():
                 if self.completed_ts is None:
@@ -769,7 +927,7 @@ class SopFlowEngine:
         with self._lock:
             now = float(now_ts) if now_ts is not None else (self.last_frame_ts or time.time())
             self.clock_ts = now
-            if self._is_complete() and not (
+            if self._is_complete() and not self.correction and not self.alarm.get('terminal') and not (
                 self.alarm.get('active') and self.config.get('alarm_latch', True)
             ):
                 self._set_state('COMPLETE')
@@ -799,7 +957,7 @@ class SopFlowEngine:
             done = sum(1 for s in self.steps if s['status'] == 'DONE' and s['required'])
             total = sum(1 for s in self.steps if s['required'])
             steps_complete = self._is_complete()
-            gate_complete = steps_complete and not (
+            gate_complete = steps_complete and not self.correction and not self.alarm.get('terminal') and not (
                 self.alarm.get('active') and self.config.get('alarm_latch', True)
             )
             return {
@@ -821,6 +979,7 @@ class SopFlowEngine:
                 ),
                 'elapsed_sec': round(max(0.0, now - self.started_ts), 1) if self.started_ts else 0.0,
                 'timeline_ts': round(now, 3),
+                'correction': dict(self.correction) if self.correction else None,
                 'alarm': dict(self.alarm),
                 'config': dict(self.config),
                 'steps': [dict(x) for x in self.steps],
@@ -964,8 +1123,11 @@ def ensure_runtime_revision(db_path):
     conn = get_db(db_path)
     try:
         conn.execute('CREATE TABLE IF NOT EXISTS runtime_revisions (product_id INTEGER PRIMARY KEY, revision INTEGER NOT NULL)')
+        from conditional_flow import ensure_schema
+        ensure_schema(conn)
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         owners = {
+            'conditional_flows': '{row}.product_id',
             'products': '{row}.id', 'packaging_settings': '{row}.product_id', 'regions': '{row}.product_id',
             'inspection_rules': '{row}.product_id', 'inspection_items': '{row}.product_id',
             'inspection_rule_items': '(SELECT product_id FROM inspection_rules WHERE id={row}.rule_id)',
@@ -1024,6 +1186,8 @@ class CacheManager:
             inspection_items = load_runtime_inspection_items(self._db_path, self._product_id)
             final_logic_mode = load_product_final_logic_mode(self._db_path, self._product_id)
             new_cache        = TemplateCache(regions, rule_groups, inspection_items, final_logic_mode)
+            from conditional_flow import attach
+            attach(new_cache, self._db_path, self._product_id)
             new_ver = self._db_version()
             if before != new_ver:
                 return False  # Never publish a definition assembled across commits.
@@ -1175,11 +1339,63 @@ def _match_one_template(src_gray, sh, sw, reg: Dict, method: int) -> Dict:
         score, local_tl = float(mx), mx_loc
     tl = (local_tl[0] + offset[0], local_tl[1] + offset[1])
     passed = score >= thr
-    return {'id': reg['id'], 'label': label, 'score': round(score, 4), 'threshold': thr, 'pass': passed,
+    return {'id': reg['id'], 'label': label, 'score': score, 'threshold': thr, 'pass': passed,
             'match_loc': list(tl), 'match_size': [tw, th], 'x': ex, 'y': ey, 'w': ew, 'h': eh}
 
 
-def _run_multi_sample_inference(frame: np.ndarray, cache: TemplateCache, method: int, draw_vis: bool):
+def draw_result_stamp(vis, stamp, color):
+    """tm_app-inspired dark verdict badge; presentation only."""
+    height, width = vis.shape[:2]
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    scale = max(0.35, height / 400.0)
+    thickness = max(1, round(scale * 1.1))
+    pad = max(4, round(height * 0.015))
+    gap = max(2, round(height * 0.004))
+    def metrics():
+        sizes = [cv2.getTextSize(c, font, scale, thickness) for c in stamp]
+        return sizes, sum(item[0][0] for item in sizes) + gap * (len(stamp) - 1)
+    sizes, tw = metrics()
+    limit = max(1, width * 0.38 - pad * 2)
+    if tw > limit:
+        scale *= limit / tw
+        thickness = max(1, round(scale * 1.1))
+        gap = max(1, round(gap * limit / tw))
+        sizes, tw = metrics()
+    th = max(item[0][1] for item in sizes)
+    baseline = max(item[1] for item in sizes)
+    x = y = pad
+    right, bottom = x + tw + pad * 2, y + th + baseline + pad * 2
+    # BGR equivalents of tm_app's #00e676 and #ff1744 on a dark tinted surface.
+    ink = (118, 230, 0) if stamp in ('PASS', 'OK') else (68, 23, 255)
+    if stamp == 'UNKNOWN':
+        ink = (80, 195, 245)
+    background = tuple(round(c * 0.10 + b * 0.90) for c, b in zip(ink, (18, 15, 12)))
+    border = tuple(round(c * 0.38 + b * 0.62) for c, b in zip(ink, background))
+    radius = max(2, round(height * 0.004))
+    def rounded(left, top, right, bottom, fill):
+        cv2.rectangle(vis, (left + radius, top), (right - radius, bottom), fill, -1)
+        cv2.rectangle(vis, (left, top + radius), (right, bottom - radius), fill, -1)
+        for cx in (left + radius, right - radius):
+            for cy in (top + radius, bottom - radius):
+                cv2.circle(vis, (cx, cy), radius, fill, -1, cv2.LINE_AA)
+    rounded(x, y, right, bottom, border)
+    edge = max(1, round(height / 720))
+    rounded(x + edge, y + edge, right - edge, bottom - edge, background)
+    cursor = x + pad
+    for char, size in zip(stamp, sizes):
+        cv2.putText(vis, char, (cursor, y + pad + th), font, scale, ink, thickness, cv2.LINE_AA)
+        cursor += size[0][0] + gap
+    return bottom
+
+
+def ascii_label(row):
+    # Hershey fonts cannot draw CJK. HTML displays the full Unicode name.
+    label = str(row.get('sample_name') or row.get('label') or '').strip()
+    label = label.rsplit(' / ',1)[-1]
+    return label[:26] if label.isascii() and label.isprintable() else 'ID-'+str(row.get('sample_id',''))
+
+
+def _run_multi_sample_inference(frame: np.ndarray, cache: TemplateCache, method: int, draw_vis: bool, draw_verdict: bool = True):
     # Rule Groups B+: OK samples are positive acceptance templates; NG samples are hard-reject templates.
     src_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     sh, sw = src_gray.shape[:2]
@@ -1188,7 +1404,13 @@ def _run_multi_sample_inference(frame: np.ndarray, cache: TemplateCache, method:
     item_results: List[Dict] = []
     hard_reject = False
 
+    engine = getattr(cache, 'sequence_engine', None)
+    scope = engine.sample_scope(cache.inspection_items) if engine is not None else None
+    matches = {}
     for item in cache.inspection_items:
+        kind = scope.get(item['id']) if scope is not None else 'check'
+        if not kind:
+            continue
         local_results = []
         ok_results = []
         ng_results = []
@@ -1196,6 +1418,8 @@ def _run_multi_sample_inference(frame: np.ndarray, cache: TemplateCache, method:
         matched_ng = []
         for sample in item.get('samples', []):
             role = _clean_sample_role(sample.get('sample_role'))
+            if kind=='watch' and role=='NG':
+                continue
             role_label = 'NG' if role == 'NG' else 'OK'
             reg = {
                 'id': sample['id'],
@@ -1204,9 +1428,22 @@ def _run_multi_sample_inference(frame: np.ndarray, cache: TemplateCache, method:
                 'threshold': sample['threshold'], 'search_margin': sample.get('search_margin') or 0,
                 'tpl_gray': sample['tpl_gray'], 'th': sample['th'], 'tw': sample['tw'],
             }
-            r = _match_one_template(src_gray, sh, sw, reg, method)
+            key = (id(reg['tpl_gray']), reg['th'], reg['tw'], reg['x'], reg['y'],
+                   reg['w'], reg['h'], reg['search_margin'])
+            prior = matches.get(key)
+            if prior is None:
+                r = _match_one_template(src_gray, sh, sw, reg, method)
+                if not r.get('error') and r.get('score') is not None:
+                    matches[key] = r['score'], tuple(r['match_loc']), tuple(r['match_size'])
+            else:
+                score, loc, size = prior
+                r = {k: reg[k] for k in ('id','label','threshold','x','y','w','h')}
+                r.update(score=score, match_loc=list(loc), match_size=list(size))
+                r['pass'] = score >= reg['threshold']
             raw_match = bool(r.get('pass'))
             r['sample_id'] = r.pop('id')
+            r['sample_name'] = sample.get('sample_name') or 'Sample-'+str(r['sample_id'])
+            r['watch_only'] = kind=='watch'
             r['item_id'] = item['id']
             r['sample_role'] = role
             r['matched'] = raw_match
@@ -1225,6 +1462,8 @@ def _run_multi_sample_inference(frame: np.ndarray, cache: TemplateCache, method:
             local_results.append(r)
             sample_results.append(r)
 
+        if not local_results:
+            continue
         ng_hit = any(bool(r.get('reject')) for r in ng_results)
         if ok_results:
             item_ok_pass = any(bool(r.get('pass')) for r in ok_results) if item['logic_mode'] == 'ANY' else all(bool(r.get('pass')) for r in ok_results)
@@ -1239,7 +1478,7 @@ def _run_multi_sample_inference(frame: np.ndarray, cache: TemplateCache, method:
         # v6 fix: earlier result images only made the match box obvious; when samples overlap
         # or when users expect the configured/source ROI boxes, it looked like some boxes were missing.
         # We now draw: search area (thin amber), configured/source box (thin cyan), and match box (thick role color).
-        if vis is not None:
+        if vis is not None and kind!='watch':
             for draw_i, r in enumerate(local_results):
                 if not r:
                     continue
@@ -1276,7 +1515,7 @@ def _run_multi_sample_inference(frame: np.ndarray, cache: TemplateCache, method:
                 raw_label = str(r.get('label') or item['name'])
                 sample_label = raw_label.split('/', 1)[1].strip() if '/' in raw_label else raw_label
                 tag = 'NG' if role == 'NG' else 'OK'
-                text = f"#{draw_i+1} {item['name']}:{sample_label} [{tag}] {float(score_txt):.3f}"
+                text = f"#{draw_i+1} [{tag}] {ascii_label(r)} {float(score_txt):.4f}"
                 if len(text) > 56:
                     text = text[:53] + '...'
                 label_y = text_y_base - 6 - (draw_i % 6) * 14
@@ -1288,7 +1527,8 @@ def _run_multi_sample_inference(frame: np.ndarray, cache: TemplateCache, method:
             'id': item['id'], 'name': item['name'], 'logic_mode': item['logic_mode'],
             'pass': bool(item_pass), 'hard_reject': bool(ng_hit),
             'matched': matched_ng[0]['label'] if matched_ng else (matched_ok[0]['label'] if matched_ok else None),
-            'items': [{'sample_id': r.get('sample_id'), 'sample_role': r.get('sample_role'), 'label': r.get('label'),
+            'watch_only':kind=='watch',
+            'items': [{'sample_id': r.get('sample_id'),'sample_name':r.get('sample_name'), 'sample_role': r.get('sample_role'), 'label': r.get('label'),
                        'score': r.get('score'), 'threshold': r.get('threshold'), 'matched': bool(r.get('matched')),
                        'reject': bool(r.get('reject')), 'pass': bool(r.get('pass')), 'error': r.get('error')}
                       for r in local_results]
@@ -1307,9 +1547,9 @@ def _run_multi_sample_inference(frame: np.ndarray, cache: TemplateCache, method:
             stamp = 'NG' if hard_reject else ('OK' if all_pass else 'UNKNOWN')
             if not hard_reject and not all_pass:
                 color = (0, 180, 240)
-        cv2.putText(vis, stamp, (10, 36), cv2.FONT_HERSHEY_DUPLEX, 1.2, color, 2, cv2.LINE_AA)
+        stamp_bottom = draw_result_stamp(vis, stamp, color) if draw_verdict else 12
         if hard_reject:
-            cv2.putText(vis, 'NG OVERRIDE', (10, 64), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 255), 2, cv2.LINE_AA)
+            cv2.putText(vis, 'NG OVERRIDE', (10, stamp_bottom + 24), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 255), 2, cv2.LINE_AA)
         ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         cv2.putText(vis, ts, (sw - 280, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 200), 1, cv2.LINE_AA)
     for _g in item_results:
@@ -1323,10 +1563,14 @@ def run_inference(
     cache: TemplateCache,
     method: int = cv2.TM_CCOEFF_NORMED,
     draw_vis: bool = True,
+    draw_verdict: bool = True,
 ) -> Tuple[bool, List[Dict], Optional[np.ndarray]]:
+    if getattr(cache, 'routing', {}).get('enabled'):
+        from conditional_flow import infer
+        return infer(frame, cache, method, draw_vis, draw_verdict)
     if getattr(cache, 'inspection_items', None):
         cache.last_inference_mode = 'multi_sample'
-        return _run_multi_sample_inference(frame, cache, method, draw_vis)
+        return _run_multi_sample_inference(frame, cache, method, draw_vis, draw_verdict)
     src_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     sh, sw   = src_gray.shape[:2]
     results  = []
@@ -1394,8 +1638,8 @@ def run_inference(
             stamp = 'OK' if all_pass else 'UNKNOWN'
             if not all_pass:
                 color = (0, 180, 240)
-        cv2.putText(vis, stamp, (10, 36),
-                    cv2.FONT_HERSHEY_DUPLEX, 1.2, color, 2, cv2.LINE_AA)
+        if draw_verdict:
+            draw_result_stamp(vis, stamp, color)
         ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         cv2.putText(vis, ts, (sw - 280, 24),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200, 200, 200), 1, cv2.LINE_AA)

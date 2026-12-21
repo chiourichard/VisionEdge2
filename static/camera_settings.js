@@ -17,7 +17,7 @@ async function loadCamera(){
   e.value=savedValues[k]??p?.current??'';initialValues[k]=e.value;e.oninput=renderEnabled;label.appendChild(e);const hint=document.createElement('small');hint.textContent=!p?'尚未取得設備能力':!p.supported?'設備未提供此控制':p.current===undefined?'無法讀回，暫不允許修改':'設備讀回';label.appendChild(hint);
   if(p?.current!==undefined){const n=document.createElement('small');n.dataset.i18nSkip='';n.textContent=String(p.current)+(p.min!==undefined?` (${p.min} ~ ${p.max})`:'');label.appendChild(n)}el(i<5?'basic':'advanced').appendChild(label);
  });baseline=form();renderEnabled();el('device').textContent=s.backend||'—';
- if(s.frame_fresh){el('preview').src='/api/edge/live.mjpg?mode=raw';el('preview').hidden=false}else{el('preview').hidden=true;el('preview').removeAttribute('src')}
+ if(s.frame_fresh){el('preview').src='/api/edge/live.mjpg?mode=raw&fps='+el('previewLimit').value;el('preview').hidden=false}else{el('preview').hidden=true;el('preview').removeAttribute('src')}
  say(s.error||(!s.running?'相機未啟動':s.backend!=='qti'?'目前不是 QTI 相機':s.frame_fresh?'相機就緒，請確認實際影像':'等待設備確認'));
 }
 async function refreshCamera(){if(busy)return;if(dirty()&&!await ask('重新讀取會放棄尚未儲存的修改，確定繼續？'))return;busy=true;renderEnabled();try{await loadCamera()}catch(e){say(e.message)}finally{busy=false;renderEnabled()}}
@@ -30,3 +30,29 @@ async function applyCamera(){if(busy||el('apply').disabled)return;const values={
 async function leaveCamera(path){if(busy)return;if(dirty()&&!await ask('尚有未儲存的修改，確定離開？'))return;leaving=true;location.href=path+'?product_id='+(new URLSearchParams(location.search).get('product_id')||cameraState.product_id||0)}
 window.addEventListener('beforeunload',e=>{if((dirty()||busy)&&!leaving){e.preventDefault();e.returnValue=''}});
 refreshCamera();
+
+const previewLimit=el('previewLimit'),healthPanel=el('healthPanel');
+try{previewLimit.value=localStorage.getItem('vePreviewFps')||'10'}catch{}
+if(!previewLimit.value)previewLimit.value='10';
+previewLimit.onchange=()=>{
+ try{localStorage.setItem('vePreviewFps',previewLimit.value)}catch{}
+ if(!el('preview').hidden)el('preview').src='/api/edge/live.mjpg?mode=raw&fps='+previewLimit.value;
+};
+let healthBusy=false,healthTimer;
+async function updateHealth(){
+ if(healthBusy||!healthPanel.open||document.hidden)return;
+ healthBusy=true;
+ try{
+  const d=await request('/api/edge/health');
+  el('cpuPct').textContent=d.cpu_pct==null?'—':d.cpu_pct+'%';
+  el('highTemp').textContent=d.temp_c==null?'—':d.temp_c+' °C · '+d.sensor;
+  el('freeRam').textContent=d.total_mb==null?'—':d.available_mb+' / '+d.total_mb+' MB';
+  el('liveRates').textContent=(d.source_fps??'—')+' / '+(d.infer_fps??'—');
+  el('lastTime').textContent=d.last_ms==null?'—':d.last_ms+' / '+d.peak_ms+' ms';
+ }catch{document.querySelectorAll('#healthReadings b').forEach(b=>b.textContent='—')}
+ finally{healthBusy=false}
+}
+healthPanel.ontoggle=()=>{
+ clearInterval(healthTimer);
+ if(healthPanel.open){updateHealth();healthTimer=setInterval(updateHealth,5000)}
+};
