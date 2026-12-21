@@ -1,14 +1,23 @@
 [Unit]
-Description=VisionEdge AI Camera Service
-After=network.target
+Description=VisionEdge SmartCam
+After=network.target qmmf_recorder.service
+RequiresMountsFor=/data/VisionEdge
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 Type=simple
-WorkingDirectory=/var/rootdirs/opt/VisionEdge
-ExecStart=/usr/bin/python3 -u /var/rootdirs/opt/VisionEdge/visionedge_server.py
-Restart=on-failure
-RestartSec=3
+WorkingDirectory=/data/VisionEdge
+ExecStart=/usr/bin/python3 -u -X faulthandler /data/VisionEdge/visionedge_server.py
 Environment=PYTHONUNBUFFERED=1
+Environment=VISIONEDGE_CAMERA_AUTO_START=1
+StandardOutput=journal
+StandardError=journal
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGINT
+KillMode=mixed
+TimeoutStopSec=60
 
 [Install]
 WantedBy=multi-user.target
